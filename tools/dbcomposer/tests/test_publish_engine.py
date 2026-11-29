@@ -1745,6 +1745,14 @@ def test_db_composition_changed_addition():
     changed4 = publish_engine._db_composition_changed(old_db4, new_db4)
     check(changed4 is False, "без изменений: False")
 
+    # 5) Старая [AA] без обложки, новая [AA] с обложкой → True (добавление)
+    old_db5 = os.path.join(tmpdir, "old5.db")
+    new_db5 = os.path.join(tmpdir, "new5.db")
+    _make_db(old_db5, [(1, "AA")])
+    _make_db(new_db5, [(1, "AA")], covers=[(1, b"new_cover")])
+    changed5 = publish_engine._db_composition_changed(old_db5, new_db5)
+    check(changed5 is True, "добавление обложки: True")
+
 
 # ======================================================================
 # l) delta_unsafe — координаты стихов

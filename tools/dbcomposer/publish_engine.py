@@ -406,17 +406,10 @@ def _db_composition_changed(old_file, new_file):
     old_covers = _get_covers(old_file)
     new_covers = _get_covers(new_file)
 
-    # Собираем словарь book_id -> sha для каждой базы
-    old_cover_map = dict(old_covers)
-    new_cover_map = dict(new_covers)
-
-    # Проверяем только книги, которые есть в старой базе (совпадающие по type)
-    for bt, old_bids in old_types.items():
-        new_bids = new_types.get(bt, [])
-        for old_bid in old_bids:
-            if old_bid in new_cover_map and old_bid in old_cover_map:
-                if new_cover_map[old_bid] != old_cover_map[old_bid]:
-                    return True  # обложка изменилась
+    # Любое изменение набора обложек (добавление/удаление/замена) — дельта не
+    # переносит covers/images, поэтому публикуем полный файл.
+    if sorted(old_covers) != sorted(new_covers):
+        return True
 
     return False
 
