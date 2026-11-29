@@ -1795,13 +1795,13 @@ def test_delta_unsafe():
     safe_b, reason_b = publish_engine.delta_unsafe(old_b, new_b)
     check(safe_b is True, "(б) txt_no 1→0 → True (reason=%r)" % reason_b)
 
-    # (в) new добавляет координату → True
+    # (в) new добавляет координату → False (штатное добавление лекций, дельта умеет)
     old_c = os.path.join(tmpdir, "old_c.db")
     new_c = os.path.join(tmpdir, "new_c.db")
     _make_db(old_c, [(1, "SCC")], textnums_rows=[("1", "3", "1")])
     _make_db(new_c, [(1, "SCC")], textnums_rows=[("1", "3", "1"), ("1", "5", "1")])
     safe_c, reason_c = publish_engine.delta_unsafe(old_c, new_c)
-    check(safe_c is True, "(в) добавление координаты → True (reason=%r)" % reason_c)
+    check(safe_c is False, "(в) добавление координаты → False (reason=%r)" % reason_c)
 
 
 # ======================================================================

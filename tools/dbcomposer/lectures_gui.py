@@ -22,7 +22,7 @@ import sys
 import tempfile
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import uicommon
 
@@ -33,6 +33,7 @@ if LECTURES_DIR not in sys.path:
 import lectures_build
 
 import dbcommon
+import publish_engine
 
 CFG_PATH = os.path.join(HERE, "lectures_gui.json")
 LECTURES_VERSION = 4  # bump при правках вкладки — видно в заголовке
@@ -199,6 +200,8 @@ class LecturesTab(ttk.Frame):
         phone.pack(fill="x", padx=6, pady=4)
         self.b_adb = ttk.Button(phone, text="📲 На телефон (adb push)", command=self.push_adb)
         self.b_adb.pack(side="left")
+        self.b_pub = ttk.Button(phone, text="🚀 Опубликовать…", command=self.publish_dialog)
+        self.b_pub.pack(side="left", padx=4)
         ttk.Button(phone, text="Открыть папку", command=self.open_out_dir).pack(side="left", padx=4)
         ttk.Label(phone, text="или вручную: приложение -> Настройки -> .db -> выбрать файл").pack(
             side="left", padx=8)
@@ -280,8 +283,7 @@ class LecturesTab(ttk.Frame):
                 l["title"] = lectures_build.build_display(
                     l["num"], l["txts"], l["name"], l["intro"]) or l["title"]
             self.rows[p] = l
-        lectures_build.assign_intro_song(list(self.rows.values()))
-        self.refresh_table()
+        self._reassign()
 
     def detect_type_code(self):
         """Тип по названию книги, папке и именам файлов. '' — не угадали."""
@@ -325,14 +327,27 @@ class LecturesTab(ttk.Frame):
 
     def add_folder_path(self, d):
         n = 0
-        for f in sorted(os.listdir(d)):
-            if f.lower().endswith((".docx", ".doc")) and not f.startswith("~"):
-                if self.load_docx(os.path.join(d, f), quiet=True):
-                    n += 1
+        self._bulk = True
+        try:
+            for f in sorted(os.listdir(d)):
+                if f.lower().endswith((".docx", ".doc")) and not f.startswith("~"):
+                    if self.load_docx(os.path.join(d, f), quiet=True):
+                        n += 1
+        finally:
+            self._bulk = False
         self.last_folder = d
         self._auto_type()
+        self._reassign()
         self.remember()
         self.say("Папка %s: файлов Word %d" % (d, n))
+
+    def _reassign(self):
+        """Переназначить разделы/главы (ББ — часть→глава) и обновить таблицу."""
+        vals = list(self.rows.values())
+        if self.type_code() == "BBH":
+            lectures_build.assign_bbh_structure(vals)
+        lectures_build.assign_intro_song(vals)
+        self.refresh_table()
 
     def load_docx(self, path, quiet=False):
         if path in self.rows:
@@ -347,8 +362,8 @@ class LecturesTab(ttk.Frame):
             return False
         l["checked"] = True
         self.rows[path] = l
-        lectures_build.assign_intro_song(list(self.rows.values()))
-        self.refresh_table()
+        if not getattr(self, "_bulk", False):
+            self._reassign()
         return True
 
     def section_name(self, song):
@@ -386,7 +401,7 @@ class LecturesTab(ttk.Frame):
 
     def clear_all(self):
         self.rows.clear()
-        self.refresh_table()
+        self._reassign()
 
     def set_all(self, v):
         for l in self.rows.values():
@@ -525,6 +540,104 @@ class LecturesTab(ttk.Frame):
                 os.remove(spec_path)
             except Exception:
                 pass
+
+    # ------------------------------------------------------------ публикация --
+    def _github_token(self):
+        t = (load_cfg().get("github_token") or "").strip()
+        if t:
+            return t
+        lp = os.path.join(os.path.dirname(os.path.dirname(HERE)), "local.properties")
+        try:
+            with open(lp, encoding="utf-8") as f:
+                for line in f:
+                    if line.strip().startswith("githubFilesToken="):
+                        return line.split("=", 1)[1].strip()
+        except OSError:
+            pass
+        return ""
+
+    def publish_dialog(self):
+        if self.building:
+            messagebox.showinfo("Публикация", "Дождись окончания сборки.")
+            return
+        if not self.rows:
+            messagebox.showinfo("Публикация", "Сначала добавь файлы.")
+            return
+        code = self.type_code() or "SCC"
+        key = simpledialog.askstring(
+            "Публикация", "Ключ книги в каталоге (латиница):",
+            initialvalue="Syamakunda_%s" % code, parent=self)
+        if not key:
+            return
+        notes = simpledialog.askstring(
+            "Публикация", "Что нового (заметка для пользователей):",
+            initialvalue="", parent=self) or ""
+        if not messagebox.askyesno(
+                "Публикация",
+                "Опубликовать «%s» в GitHub и обновить каталог?\n\n"
+                "Будет собрана полная база и дельта от прошлой версии." % key):
+            return
+        token = self._github_token()
+        if not token:
+            messagebox.showerror(
+                "Публикация",
+                "Нет токена GitHub.\nДобавь githubFilesToken в local.properties.")
+            return
+        self.say("Публикация %s: сборка и выкладка…" % key)
+        threading.Thread(target=self._publish_bg, args=(key, notes, token),
+                         daemon=True).start()
+
+    def _pub_log(self, s):
+        self.msg_q.put(("log", str(s)))
+
+    def _publish_bg(self, key, notes, token):
+        try:
+            chosen = [p for p, l in self.rows.items() if l["checked"]]
+            if not chosen:
+                self._pub_log("не отмечено ни одной лекции")
+                return
+            with open(publish_engine.VERSIONS, encoding="utf-8") as f:
+                vd = json.load(f)
+            prev = int(vd.get("books", {}).get(key, {}).get("version", 0))
+            nextv = prev + 1
+            db_dir = os.path.join(publish_engine.ROOT, "DB")
+            os.makedirs(db_dir, exist_ok=True)
+            out = os.path.join(db_dir, "%s_v%d.db" % (key, nextv))
+            spec = {
+                "out": out,
+                "book": {
+                    "title": self.e_btitle.get().strip() or key,
+                    "type": self.type_code() or "SCC",
+                    "author": self.e_bauthor.get().strip() or "Шьямакунда прабху",
+                    **({"cover_file": self.book_cover} if self.book_cover else {}),
+                },
+                "files": [{"docx": p} for p in chosen],
+            }
+            for f in spec["files"]:
+                n = self.rows[f["docx"]]["name"]
+                if n:
+                    f["force_title"] = n
+            fd, sp = tempfile.mkstemp(prefix="lecpub_", suffix=".json")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(spec, fh, ensure_ascii=False, indent=1)
+            try:
+                rep = lectures_build.build_lectures_book(sp, out, True)
+            finally:
+                try:
+                    os.remove(sp)
+                except OSError:
+                    pass
+            last = [x for x in (rep or "").splitlines() if x.strip()]
+            self._pub_log(last[-1] if last else "сборка готова")
+            res = publish_engine.publish_lecture_book(
+                token, key, out, self.e_btitle.get().strip() or key,
+                notes, log=self._pub_log)
+            self._pub_log("ОПУБЛИКОВАНО: %s v%s" % (
+                res.get("tag"), res.get("version")))
+        except Exception as e:
+            import traceback
+            self._pub_log("ОШИБКА публикации: %s" % e)
+            self._pub_log(traceback.format_exc())
 
     # ------------------------------------------------------------ телефон --
     def push_adb(self):

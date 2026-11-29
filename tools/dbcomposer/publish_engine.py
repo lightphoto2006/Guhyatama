@@ -247,6 +247,63 @@ def publish_addition(token, key, new_file, notes, log=print):
     )
 
 
+# ====================================================================== publish_lecture_book
+# ======================================================================
+
+def publish_lecture_book(token, key, new_file, title, notes="", log=print):
+    """Опубликовать книгу лекций одной кнопкой: полная база + дельта от прошлой.
+
+    1) Читает versions.json[books][key] (если есть) — прошлый полный файл/версия.
+    2) Прошлый файл не найден — скачивает по url (нужен токен).
+    3) make_delta old→new (только новые/изменённые лекции).
+    4) publish_book: GitHub release (полный + дельта), versions.json, catalog,
+       git push, публикация catalog.
+    """
+    with open(VERSIONS, encoding="utf-8") as f:
+        versions_data = json.load(f)
+    prev = versions_data.get("books", {}).get(key)
+    prev_version = int(prev.get("version", 0)) if prev else 0
+    old_file = ""
+    delta_file = ""
+
+    if prev:
+        old_file = prev.get("file", "")
+        if old_file and not os.path.isfile(old_file):
+            url = prev.get("url", "")
+            if url:
+                log("прошлая версия %s отсутствует — скачиваю" % old_file)
+                old_file = os.path.join(tempfile.gettempdir(), os.path.basename(old_file))
+                download_asset(token, gh_release.FILES_REPO, url, old_file)
+            else:
+                log("прошлая версия не найдена и url пуст — публикую без дельты")
+                old_file = ""
+        if old_file and os.path.isfile(old_file) and prev_version > 0:
+            delta_file = os.path.join(tempfile.gettempdir(), "%s_delta.db" % key)
+            log("make_delta: %s → %s" % (os.path.basename(old_file), key))
+            cmd = [
+                sys.executable,
+                os.path.join(HERE, "make_delta.py"),
+                "--old", old_file,
+                "--new", new_file,
+                "--out", delta_file,
+                "--force",
+            ]
+            p = subprocess.run(
+                cmd, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=900, creationflags=dbcommon.nowin(),
+            )
+            out_text = ((p.stdout or "") + (p.stderr or "")).strip()
+            if p.returncode != 0:
+                raise PublishError("make_delta: код %s\n%s" % (p.returncode, out_text[-800:]))
+            log("make_delta: готово")
+
+    return publish_book(
+        token=token, key=key, new_file=new_file, notes=notes,
+        delta_file=delta_file, delta_from=prev_version,
+        old_file=old_file, title=title, lang="rus", log=log,
+    )
+
+
 # ====================================================================== guess_key
 # ======================================================================
 
@@ -400,10 +457,8 @@ def delta_unsafe(old_db, new_db):
             removed = old_set - new_set
             if removed:
                 return True, "координаты (song,ch_no,txt_no) удалены для типа %s: %s" % (bt, list(removed)[:5])
-            # new ⊄ old — добавлены новые координаты
-            added = new_set - old_set
-            if added:
-                return True, "добавлены новые координаты для типа %s: %s" % (bt, list(added)[:5])
+            # new ⊄ old — добавлены новые координаты: это штатное добавление
+            # лекций, дельта умеет их дописать (make_delta new_*). Не блокируем.
 
     return False, None
 

@@ -661,6 +661,7 @@ WORK_SONG_NAMES = {
     "SSB": {},
     "SBG": {"1": "Бхагавад-гита"},
     "SBRS": {"1": "Восточный", "2": "Южный", "3": "Западный", "4": "Северный"},
+    "BBH": {"1": "Первая часть", "2": "Вторая часть"},
 }
 #: Полный ростер глав (волн) — создаются все, даже пустые (под будущие лекции).
 #: Без ростера главы заводятся только по факту лекций.
@@ -731,6 +732,83 @@ def split_leading_num(stem):
         return "", s.strip()
     rest = m.group(2).strip(" \t-–—")
     return m.group(1), rest
+
+
+#: Имена лекций ББ: «Лекция 1-Брихад-бхагаватамрита (глава 1_ Мудрецы…)».
+#: Номер непрерывный по всему произведению; часть/глава — из скобок; название —
+#: остаток после «Лекция N-» и названия произведения, без служебных скобок.
+RE_BBH_PREFIX = re.compile(
+    r"^\s*(?:лекция|лекции|lecture)\s*[№#]?\s*(\d+)\s*[-–—.:]?\s*(.*)$", re.I | re.U)
+RE_BBH_WORK = re.compile(
+    r"^\s*(?:шри\s+)?брихад[\s-]*бхагаватамрита\b\s*[.:—–-]?\s*", re.I)
+RE_BBH_PART2 = re.compile(
+    r"(?:втор\w*\s+част|вторая\s+часть|часть\s*2\b|2\s*часть)", re.I)
+RE_BBH_PART1 = re.compile(
+    r"(?:перв\w*\s+част|первая\s+часть|часть\s*1\b|1\s*часть)", re.I)
+RE_BBH_CH = re.compile(r"глава\s*(\d+)\s*[_:.\-–—)]?\s*(.*)", re.I | re.U)
+
+
+def parse_bbh_filename(stem):
+    """Имя файла ББ -> dict(num, part, ch, ch_title, name). part/ch могут быть None."""
+    s = stem.strip()
+    m = RE_BBH_PREFIX.match(s)
+    num = m.group(1) if m else leading_num(s)
+    rest = m.group(2) if m else s
+    part = 2 if RE_BBH_PART2.search(rest) else (1 if RE_BBH_PART1.search(rest) else None)
+    ch, ch_title = None, ""
+    cm = RE_BBH_CH.search(rest)
+    if cm:
+        ch = str(int(cm.group(1)))
+        ch_title = cm.group(2).strip(" \t_—–-–:.)")
+    base = RE_BBH_WORK.sub("", rest).strip()
+
+    def repl(mm):
+        inner = mm.group(1)
+        low = inner.lower()
+        if any(w in low for w in ("глава", "часть", "текст")):
+            for sep in ("_", "—", "–", "-"):
+                if sep in inner:
+                    tail = inner.split(sep, 1)[1].strip()
+                    if tail:
+                        return tail
+            return ""
+        return inner
+
+    name = re.sub(r"\(([^)]*)\)", repl, base).strip(" \t-–—.")
+    if not name:
+        name = base.strip(" \t-–—.")
+        if name.startswith("(") and name.endswith(")"):
+            name = name[1:-1].strip()
+    if ch and not ch_title:
+        ch_title = name
+    # случайная лишняя «)» в имени файла
+    if name.count(")") > name.count("("):
+        name = name.rstrip(")").strip()
+    return {"num": num, "part": part, "ch": ch, "ch_title": ch_title, "name": name}
+
+
+def assign_bbh_structure(lectures):
+    """Часть → глава → лекции для ББ. Номер лекции непрерывный; глава без явного
+    маркера наследуется от предыдущей; смена части сбрасывает главу на 1.
+    Заполняет song/ch/ch_title/unparsed/catnum. Возвращает число лекций."""
+    ordered = sorted(
+        lectures,
+        key=lambda l: (int(l["num"]) if str(l.get("num") or "").isdigit() else 9999,
+                       os.path.basename(l["src"])))
+    cur_part, cur_ch, cur_title = 1, 1, ""
+    for l in ordered:
+        part, ch = l.get("bbh_part"), l.get("bbh_ch")
+        if part is not None and part != cur_part:
+            cur_part, cur_ch, cur_title = part, 1, ""
+        if ch is not None:
+            cur_ch = ch
+            cur_title = (l.get("ch_title") or "").strip() or cur_title
+        l["song"], l["ch"] = str(cur_part), str(cur_ch)
+        l["txts"] = ""
+        l["unparsed"] = False
+        l["ch_title"] = cur_title
+        l["catnum"] = int(l["num"]) if str(l.get("num") or "").isdigit() else 0
+    return len(ordered)
 
 
 def normalize_txts(s):
@@ -886,8 +964,15 @@ def parse_single_lecture(path, book_type):
     # 000 <Произведение> без скобок (000 Чайтанья Чаритамрита) — вводная лекция;
     # раздел/глава назначаются позже в assign_intro_song (первый настоящий раздел, глава «0»)
     intro = info is None and leading_num(stem) == "000"
+    bbh_part = bbh_ch = ch_title = None
     if intro:
         song, ch, txts, name, num = "0", "0", "", "", "000"
+    elif info is None and book_type == "BBH":
+        # Часть/главу и название берём из имени; song/ch назначит assign_bbh_structure.
+        meta = parse_bbh_filename(stem)
+        song, ch, txts = "", "", ""
+        num, name = meta["num"] or "", meta["name"]
+        bbh_part, bbh_ch, ch_title = meta["part"], meta["ch"], meta["ch_title"]
     elif info is None:
         # Имя без номеров ("БРС 001", "БРС 209(2.вишада...)"): привязку ищем
         # в шапке тела ("6 (1.1.2-3)", "1 (1.1.1. Мангала текст)"). Имя файла
@@ -930,7 +1015,8 @@ def parse_single_lecture(path, book_type):
         ref = "%s %s.%s.%s" % (short, song, ch, txts)
     return {"song": song, "ch": ch, "txts": txts, "name": name, "title": title,
             "num": num, "ref": ref, "paras": paras, "src": path, "catnum": catnum,
-            "intro": intro, "unparsed": not txts and not intro}
+            "intro": intro, "unparsed": not txts and not intro,
+            "bbh_part": bbh_part, "bbh_ch": bbh_ch, "ch_title": ch_title or ""}
 
 
 def interpolate_misc(lectures):
@@ -986,6 +1072,9 @@ def scan_lectures(paths, book_type):
             lectures.append(parse_single_lecture(p, book_type))
         except Exception as e:
             errors.append((p, str(e)))
+    if book_type == "BBH":
+        assign_bbh_structure(lectures)
+
     def key(l):
         try:
             s = int(l["song"])
@@ -1086,6 +1175,12 @@ def build_lectures_book(spec_path, out_path, force=False):
                                          (int(k[1]) if k[1].isdigit() else 999)))
         ch_id = {}
         nch = 0
+        # своё название главы (ББ: из первой лекции главы)
+        ch_titles = {}
+        for l in lectures:
+            t = (l.get("ch_title") or "").strip()
+            if t and (l["song"], l["ch"]) not in ch_titles:
+                ch_titles[(l["song"], l["ch"])] = t
         for (s, c) in ch_pairs:
             nch += 1
             try:
@@ -1096,6 +1191,8 @@ def build_lectures_book(spec_path, out_path, force=False):
                 title = "Введение"
             elif (s, c) in roster:
                 title = roster[(s, c)]
+            elif (s, c) in ch_titles:
+                title = ch_titles[(s, c)]
             else:
                 title = "Без привязки" if s == MISC_SONG else "Глава %s" % c
             dst.execute("INSERT INTO chapters(_id, book_id, song, number, title)"
