@@ -166,13 +166,17 @@
     {
       "key": "Syamakunda_BBH",
       "title": "Брихад-Бхагаватамрита. Лекции",
-      "version": 1,
-      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/809359910",
-      "notes": "Первая публикация. Лекции Шьямакунды прабху по «Брихад-бхагаватамрите»: 2 части, 3 главы, 14 лекций (нумерация непрерывная).",
+      "version": 2,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/809377198",
+      "notes": "Обложка + лекции Шьямакунды прабху по «Брихад-бхагаватамрите»: 2 части, 3 главы, 14 лекций.",
       "lang": "rus",
       "auth": "github",
-      "size": 729088,
-      "sha256": "2b27e7e049fef4666f8d79e125c5f389b524f7d843840c6fe2a656dfb7f62bc9",
+      "deltaFrom": 1,
+      "deltaUrl": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/809377329",
+      "deltaSize": 24576,
+      "deltaSha": "135ccd195b3b76f29b62a3fe0369d1aaf38e14e0508241da7d2a6982d035e7b3",
+      "size": 901120,
+      "sha256": "6bf2cf88b3fb379321810de88bbd6662bb109f44062a45ffc021066fa4532147",
       "fp": [
         {
           "t": "bbh",
