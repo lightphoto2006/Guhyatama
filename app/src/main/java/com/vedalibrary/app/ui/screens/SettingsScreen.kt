@@ -263,7 +263,7 @@ class SettingsViewModel @Inject constructor(
                     sq.rawQuery("SELECT DISTINCT type FROM books", null).use { c ->
                         while (c.moveToNext()) types += (c.getString(0) ?: "").uppercase()
                     }
-                    if (types.isNotEmpty() && types.all { it == "SCC" || it == "SSB" || it == "SBG" || it == "SBRS" }) "rus"
+                    if (types.isNotEmpty() && types.all { it == "SCC" || it == "SSB" || it == "SBG" || it == "SBRS" || it == "BBH" }) "rus"
                     else null
                 }
             } catch (_: Exception) { null }

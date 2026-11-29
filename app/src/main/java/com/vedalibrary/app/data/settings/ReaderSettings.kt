@@ -136,7 +136,7 @@ class ReaderSettings @Inject constructor(@ApplicationContext private val ctx: Co
             if ((book.author ?: "").contains("Шьямакунда", ignoreCase = true)) return 0
             if (book.sourceType != "LIBRARY_DB") return 0
             return when (book.id.split("-").getOrNull(1)?.uppercase()) {
-                "SCC", "SSB", "SBG", "SBRS" -> 0
+                "SCC", "SSB", "SBG", "SBRS", "BBH" -> 0
                 "BG", "BG72", "SB", "CC", "ISO", "NOD", "NOI", "TLC", "KB", "TQK",
                 "LBG", "LSB" -> 1
                 "LTRS", "LTR", "TLKS" -> 2

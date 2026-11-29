@@ -316,6 +316,7 @@ fun VerseDetailScreen(
                 "SSB" -> "SB"
                 "SBG" -> "BG"
                 "SBRS" -> "BRS"
+                "BBH" -> "BBH"
                 else -> null
             }
             if (k != null && work != null) Triple(k.first, k.second, work) else null

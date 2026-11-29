@@ -655,7 +655,7 @@ def cmd_inspect(path):
 #   001 (2.3.1-36)            -> песнь 2 (Мадхья-лила), глава 3, тексты 1-36
 #   338 (1.6.82-120) Величие Адвайты Ачарьи -> песнь 1 (Ади-лила), глава 6, тексты 82-120
 # Сортировка — по (песнь, глава, первый текст), НЕ по номеру файла.
-WORK_SHORT = {"SCC": "ЧЧ", "SSB": "ШБ", "SBG": "БГ", "SBRS": "БРС"}
+WORK_SHORT = {"SCC": "ЧЧ", "SSB": "ШБ", "SBG": "БГ", "SBRS": "БРС", "BBH": "ББ"}
 WORK_SONG_NAMES = {
     "SCC": {"1": "Ади-лила", "2": "Мадхья-лила", "3": "Антья-лила"},
     "SSB": {},
@@ -711,6 +711,26 @@ def stem_num(stem):
         return ""
     m = re.search(r"(\d+)", stem or "")
     return m.group(1) if m else ""
+
+
+#: Ведущий номер лекции в имени файла: необязательное слово «Лекция»/код-слово
+#: («БРС», «К»), затем номер, затем разделитель. Остаток — собственно тема.
+RE_LEAD_NUM_REST = re.compile(
+    r"^\s*(?:(?:лекция|лекции|lecture)\s*[№#]?\s*)?"
+    r"(?:[A-Za-zА-Яа-яЁё]*\s+)?(\d+)\s*[-–—.:)]?\s*(.*)$", re.I | re.U)
+
+
+def split_leading_num(stem):
+    """Отделяет ведущий номер лекции от темы. «Лекция 1-Брихад…» -> ('1', 'Брихад…'),
+    «БРС 025» -> ('025', ''), «К 001 …» -> ('001', '…'). Если номера нет — ('', stem).
+    В отличие от stem_num, номер обязан быть в начале (после опционального слова),
+    поэтому остаток режется по фактической позиции, а не по len(номера)."""
+    s = stem or ""
+    m = RE_LEAD_NUM_REST.match(s)
+    if not m or not m.group(1):
+        return "", s.strip()
+    rest = m.group(2).strip(" \t-–—")
+    return m.group(1), rest
 
 
 def normalize_txts(s):
@@ -889,11 +909,10 @@ def parse_single_lecture(path, book_type):
                 else:
                     name = stem.strip()
         else:
-            # имя — ТОЛЬКО из названия файла (остаток после номера); номер умеет
-            # быть не ведущим ("БРС 025" -> 025) — иначе интерполяция его не видит
+            # имя — ТОЛЬКО из названия файла (остаток после ведущего номера).
+            # «Лекция 1-Брихад…» -> num=1, name=«Брихад…»; «БРС 025» -> num=025, name=''
             song, ch, txts = MISC_SONG, "1", ""
-            num = stem_num(stem)
-            name = stem[len(num):].strip(" \t-–—") if num else stem.strip()
+            num, name = split_leading_num(stem)
     else:
         song, ch, txts = info["song"], info["ch"], info["txts"]
         name, num = info["title"], info["num"]

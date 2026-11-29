@@ -1193,7 +1193,7 @@ class AIImportTab(ttk.Frame):
             self.say("не отмечено ни одного файла")
             return
         lect = self.app.tab_lectures
-        book_type = lect.e_btype.get() or "SCC"
+        book_type = lect.type_code() or "SCC"
         payload = [(p, self._t1[p]["row"], book_type) for p in jobs]
         self.set_busy(True)
         self.say("привязка через LLM: %d файлов, тип %s" % (len(payload), book_type))
@@ -1266,7 +1266,7 @@ class AIImportTab(ttk.Frame):
                     skipped += 1
                     continue
             try:
-                l2 = lectures_build.parse_single_lecture(target, lect.e_btype.get() or "SCC")
+                l2 = lectures_build.parse_single_lecture(target, lect.type_code() or "SCC")
             except Exception as e:
                 if target != path and os.path.exists(target):
                     os.rename(target, path)

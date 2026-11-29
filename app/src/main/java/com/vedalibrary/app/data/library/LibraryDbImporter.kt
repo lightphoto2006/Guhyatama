@@ -321,7 +321,7 @@ class LibraryDbImporter @Inject constructor(
         // Большие книги и новые/неизвестные типы (CHB, LTRX и т.п.) — тоже целиком,
         // лимит больше не режет главы прозы.
         val codeTop = bookId.split("-").getOrNull(1)?.uppercase()
-        val bodyCap = if (codeTop in setOf("SCC", "SSB", "SBG", "SBRS")) 120000
+        val bodyCap = if (codeTop in setOf("SCC", "SSB", "SBG", "SBRS", "BBH")) 120000
         else if (codeTop == "GC") 60000 else 120000
         val keyToId = HashMap<String, String>(total.coerceAtMost(60000))
         val seenIds = HashMap<String, Int>(total.coerceAtMost(60000))
@@ -695,7 +695,7 @@ class LibraryDbImporter @Inject constructor(
      *  (лекция БРС 1.3.11 vs ШБ 1.3.11) и чужое аудио лилось в лекции.
      *  Синхронизировано с VerseShare.isLectureBook (ui-слой импортёру недоступен). */
     private fun isLectureBookId(bookId: String?): Boolean =
-        bookId?.split("-")?.getOrNull(1)?.uppercase() in setOf("SCC", "SSB", "SBG", "SBRS")
+        bookId?.split("-")?.getOrNull(1)?.uppercase() in setOf("SCC", "SSB", "SBG", "SBRS", "BBH")
 
     /** Выметает чужое паковое аудио из папок книг-лекций (наследие бага до 1.2.24:
      *  совпадение координат лекции и шлоки). Идемпотентно — можно звать часто.

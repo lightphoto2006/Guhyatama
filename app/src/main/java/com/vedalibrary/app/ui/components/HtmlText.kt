@@ -928,13 +928,13 @@ private val REF_BS = Regex(
  *  vedic/gaudia-коды (KU/SVU/...) книг, которых нет — резолв честно скажет «нет книги». */
 private val GR_CODE = setOf(
     "SB", "BG", "CC", "BS", "ISO", "NOD", "NOI", "TLC", "KB", "TQK", "MM", "NBS",
-    "BRS", "SBRS",
+    "BRS", "SBRS", "BBH",
     "LBG", "LSB", "TLKS", "LCC", "LISO", "LTRS", "LTR",
     "KU", "SVU", "MU", "VS", "VP", "BAU", "BRS", "GGD"
 )
 /** Код перед цифрами («SB 5.5.3», «ШБ 1.8.19») — чтобы вся цитата была ссылкой */
 private val GR_CODE_BEFORE = Regex(
-    """(SB|BG|CC|BS|ISO|NOD|NOI|TLC|KB|TQK|ШБ|БГ|ЧЧ)\s*$""",
+    """(SB|BG|CC|BS|ISO|NOD|NOI|TLC|KB|TQK|BBH|ШБ|БГ|ЧЧ|ББ)\s*$""",
     setOf(RegexOption.IGNORE_CASE)
 )
 /** Голые тройки без кода («1.6.82», «(3.1.34-64)»): песнь 1-3 — ЧЧ или ШБ, 4+ — точно ШБ */

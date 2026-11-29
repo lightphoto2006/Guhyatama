@@ -44,11 +44,14 @@ py lectures_build.py spec   :: пример спеки
 
 ## Патч приложения (один раз на новый тип лекций, пример — SBRS/БРС)
 
+`BBH` (Брихад-Бхагаватамрита) уже добавлен в приложение и в GUI (авто-тип).
+Для следующего нового типа повтори шаги ниже.
+
 Без него книга ляжет в «Остальное» и подпишется кодом типа:
 
 1. `lectures_build.py`: `WORK_CODE` (`"SBRS": "BRS"`), `DEFAULT_SONGS`,
    `WORK_SHORT` (`"SBRS": "БРС"`), `WORK_SONG_NAMES` (разделы).
-2. `lectures_gui.py`: `BOOK_TYPES` + `TYPE_HINT`.
+2. `lectures_gui.py`: `TYPE_OPTIONS` (человеко-читаемые подписи ↔ код) + `TYPE_RULES` (авто-тип).
 3. Приложение:
    - `ReaderSettings.defaultSection()`: `"SBRS" -> 0` (или author-условие
      `contains("Шьямакунда")` — тогда коды вообще не важны);

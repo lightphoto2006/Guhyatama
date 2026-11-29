@@ -35,10 +35,49 @@ import lectures_build
 import dbcommon
 
 CFG_PATH = os.path.join(HERE, "lectures_gui.json")
-LECTURES_VERSION = 3  # bump при правках вкладки — видно в заголовке
-BOOK_TYPES = ("SCC", "SSB", "SBG", "SBRS")
-TYPE_HINT = {"SCC": "Чайтанья Чаритамрита", "SSB": "Шримад-Бхагаватам",
-             "SBG": "Бхагавад-гита", "SBRS": "Бхакти-расамрита-синдху"}
+LECTURES_VERSION = 4  # bump при правках вкладки — видно в заголовке
+
+#: Тип книги = код произведения (SCC/SSB/…), но в GUI показываем человеко-читаемо.
+#: label -> (code, структура). Порядок = порядок в списке; «Другая…» — свой код.
+CUSTOM_LABEL = "Другая книга / свой код…"
+TYPE_OPTIONS = (
+    ("Лекции — Чайтанья-Чаритамрита (песни → главы → лекции)", "SCC"),
+    ("Лекции — Шримад-Бхагаватам (песни → главы → лекции)", "SSB"),
+    ("Лекции — Бхагавад-гита (главы → лекции)", "SBG"),
+    ("Лекции — Бхакти-расамрита-синдху (тома → главы → лекции)", "SBRS"),
+    ("Лекции — Брихад-Бхагаватамрита (главы → лекции)", "BBH"),
+    (CUSTOM_LABEL, ""),
+)
+TYPE_HINTS = {
+    "SCC": "Чайтанья-Чаритамрита · песни → главы → лекции",
+    "SSB": "Шримад-Бхагаватам · песни → главы → лекции",
+    "SBG": "Бхагавад-гита · главы → лекции",
+    "SBRS": "Бхакти-расамрита-синдху · тома → главы → лекции",
+    "BBH": "Брихад-Бхагаватамрита · главы → лекции",
+}
+LABEL_TO_CODE = {label: code for label, code in TYPE_OPTIONS}
+CODE_TO_LABEL = {code: label for label, code in TYPE_OPTIONS if code}
+TYPE_LABELS = tuple(label for label, _ in TYPE_OPTIONS)
+
+
+def code_to_label(code):
+    return CODE_TO_LABEL.get((code or "").strip().upper(), CUSTOM_LABEL)
+
+
+def label_to_code(label):
+    return LABEL_TO_CODE.get(label, "")
+
+
+#: Авто-определение типа по названию книги/папке/именам файлов (специфичные
+#: правила выше: «Брихад-бхагаватамрита» содержит «бхагаватам», поэтому BBH
+#: должен проверяться раньше SSB).
+TYPE_RULES = (
+    ("BBH", ("брихад-бхагаватамрита", "брихад бхагаватамрита", "bbh")),
+    ("SBRS", ("бхакти-расамрита-синдху", "бхакти расамрита синдху", "брс", "brs")),
+    ("SCC", ("чаитанья-чаритамрита", "чаитанья чаритамрита", "чаритамрита", "чч")),
+    ("SSB", ("шримад-бхагаватам", "шримад бхагаватам", "бхагаватам", "шб")),
+    ("SBG", ("бхагавад-гита", "бхагавад гита", "бг")),
+)
 
 
 def load_cfg():
@@ -71,16 +110,28 @@ class LecturesTab(ttk.Frame):
         book.pack(fill="x", padx=6, pady=4)
         self.e_btitle = tk.StringVar(value=cfg.get("book_title", "Чайтанья Чаритамрита. Лекции"))
         self.e_bauthor = tk.StringVar(value=cfg.get("author", "Шьямакунда прабху"))
-        self.e_btype = tk.StringVar(value=cfg.get("book_type", "SCC"))
+        # в конфиге — код (SCC/…), в GUI — человеко-читаемая подпись
+        self.e_btype = tk.StringVar(value=code_to_label(cfg.get("book_type", "SCC")))
+        self.e_bcode = tk.StringVar(value=(cfg.get("book_type", "SCC") or "").upper())
+        self.code_var = tk.StringVar()
+        self.type_manual = bool(cfg.get("type_manual", False))  # пользователь сам выбрал тип — авто не трогаем
+        self._setting_type = False
         ttk.Label(book, text="Название:").grid(row=0, column=0, sticky="w")
         ttk.Entry(book, textvariable=self.e_btitle, width=46).grid(
             row=0, column=1, sticky="ew", padx=4)
         ttk.Label(book, text="Тип:").grid(row=0, column=2, sticky="w")
-        ttk.Combobox(book, textvariable=self.e_btype, values=list(BOOK_TYPES),
-                     width=6, state="readonly").grid(row=0, column=3, padx=4)
+        ttk.Combobox(book, textvariable=self.e_btype, values=list(TYPE_LABELS),
+                     width=44, state="readonly").grid(row=0, column=3, padx=4)
+        self.bcode_entry = ttk.Entry(book, textvariable=self.e_bcode, width=9)
+        self.bcode_entry.grid(row=0, column=4, padx=2)
+        if self.e_btype.get() != CUSTOM_LABEL:
+            self.bcode_entry.state(["disabled"])
+        self.code_lbl = ttk.Label(book, textvariable=self.code_var, foreground="gray")
+        self.code_lbl.grid(row=0, column=5, sticky="w")
         self.type_hint = ttk.Label(book, text="")
-        self.type_hint.grid(row=0, column=4, sticky="w")
+        self.type_hint.grid(row=2, column=0, columnspan=6, sticky="w")
         self.e_btype.trace_add("write", lambda *a: self.on_type_change())
+        self.e_bcode.trace_add("write", lambda *a: self.on_code_edit())
         ttk.Label(book, text="Автор:").grid(row=1, column=0, sticky="w")
         ttk.Entry(book, textvariable=self.e_bauthor, width=46).grid(
             row=1, column=1, sticky="ew", padx=4)
@@ -168,19 +219,58 @@ class LecturesTab(ttk.Frame):
         if self.last_folder and os.path.isdir(self.last_folder):
             self.add_folder_path(self.last_folder)
 
-    def refresh_hint(self):
-        self.type_hint.configure(text=TYPE_HINT.get(self.e_btype.get(), ""))
+    def type_code(self):
+        """Выбранный код произведения (SCC/SSB/…). Для «Другой…» — из поля кода."""
+        if self.e_btype.get() == CUSTOM_LABEL:
+            return (self.e_bcode.get() or "").strip().upper()
+        return label_to_code(self.e_btype.get())
 
-    def on_type_change(self):
+    def refresh_hint(self):
+        code = self.type_code()
+        self.type_hint.configure(text=TYPE_HINTS.get(code, "Свой код произведения"))
+        self.code_var.set(code or "—")
+
+    def _set_type(self, code, manual):
+        """Программно выставить тип (авто-определение) без ложного type_manual."""
+        self._setting_type = True
+        try:
+            self.e_btype.set(code_to_label(code))
+            if code:
+                self.e_bcode.set(code)
+        finally:
+            self._setting_type = False
+        self.type_manual = manual
+        self._after_type_change()
+
+    def on_type_change(self, *a):
+        if self._setting_type:
+            return
+        self.type_manual = True
+        self._after_type_change()
+
+    def on_code_edit(self, *a):
+        if self._setting_type:
+            return
+        if self.e_btype.get() == CUSTOM_LABEL:
+            self.type_manual = True
+            self._after_type_change()
+
+    def _after_type_change(self):
         # смена типа меняет префиксы REF и имена разделов — переразбираем, сохраняя галочки и ручные имена
+        code = self.type_code()
         self.refresh_hint()
-        if not self.rows:
+        # поле кода активно только для «Другой…»
+        try:
+            self.bcode_entry.state(["!disabled"] if self.e_btype.get() == CUSTOM_LABEL else ["disabled"])
+        except Exception:
+            pass
+        if not self.rows or not code:
             return
         keep = {p: (l["checked"], l.get("custom", False), l["name"]) for p, l in self.rows.items()}
         self.rows.clear()
         for p, (checked, custom, name) in keep.items():
             try:
-                l = lectures_build.parse_single_lecture(p, self.e_btype.get() or "SCC")
+                l = lectures_build.parse_single_lecture(p, code)
             except Exception:
                 continue
             l["checked"] = checked
@@ -192,6 +282,24 @@ class LecturesTab(ttk.Frame):
             self.rows[p] = l
         lectures_build.assign_intro_song(list(self.rows.values()))
         self.refresh_table()
+
+    def detect_type_code(self):
+        """Тип по названию книги, папке и именам файлов. '' — не угадали."""
+        parts = [self.e_btitle.get() or "", self.last_folder or ""]
+        parts += [os.path.basename(p) for p in self.rows.keys()]
+        hay = " ".join(parts).lower()
+        for code, keys in TYPE_RULES:
+            if any(k in hay for k in keys):
+                return code
+        return ""
+
+    def _auto_type(self):
+        """Если пользователь не трогал тип — подставить угаданный."""
+        if self.type_manual:
+            return
+        code = self.detect_type_code()
+        if code and code != self.type_code():
+            self._set_type(code, manual=False)
 
     # ------------------------------------------------------------ файлы ---
     def _refocus(self):
@@ -222,6 +330,7 @@ class LecturesTab(ttk.Frame):
                 if self.load_docx(os.path.join(d, f), quiet=True):
                     n += 1
         self.last_folder = d
+        self._auto_type()
         self.remember()
         self.say("Папка %s: файлов Word %d" % (d, n))
 
@@ -229,7 +338,7 @@ class LecturesTab(ttk.Frame):
         if path in self.rows:
             return False
         try:
-            l = lectures_build.parse_single_lecture(path, self.e_btype.get() or "SCC")
+            l = lectures_build.parse_single_lecture(path, self.type_code() or "SCC")
         except Exception as e:
             if not quiet:
                 messagebox.showerror("Ошибка", "%s\n%s" % (path, e))
@@ -243,7 +352,7 @@ class LecturesTab(ttk.Frame):
         return True
 
     def section_name(self, song):
-        names = dict(lectures_build.WORK_SONG_NAMES.get(self.e_btype.get() or "SCC", {}))
+        names = dict(lectures_build.WORK_SONG_NAMES.get(self.type_code() or "SCC", {}))
         if song == lectures_build.MISC_SONG:
             return "Разное"
         return names.get(song, "Раздел %s" % song)
@@ -269,7 +378,7 @@ class LecturesTab(ttk.Frame):
             ch_disp = "Введение" if l.get("intro") else ("" if l["unparsed"] else l["ch"])
             self.tv.insert("", "end", iid=p, text="☑" if l["checked"] else "☐", values=(
                 mark + self.section_name(l["song"]), ch_disp,
-                l["txts"] or "—", l["title"][:60], words, os.path.basename(p)))
+                l["txts"] or "—", l["title"], words, os.path.basename(p)))
         n = sum(1 for l in self.rows.values() if l["checked"])
         misc = sum(1 for l in self.rows.values() if l["unparsed"] and l["checked"])
         self.sum_label.configure(
@@ -384,7 +493,7 @@ class LecturesTab(ttk.Frame):
             "out": out,
             "book": {
                 "title": self.e_btitle.get().strip() or "Лекции",
-                "type": self.e_btype.get().strip() or "SCC",
+                "type": self.type_code() or "SCC",
                 "author": self.e_bauthor.get().strip() or "Шьямакунда прабху",
                 **({"cover_file": self.book_cover} if self.book_cover else {}),
             },
@@ -465,8 +574,9 @@ class LecturesTab(ttk.Frame):
     def remember(self):
         save_cfg({"last_folder": self.last_folder,
                   "author": self.e_bauthor.get().strip(),
-                  "book_title": self.e_btitle.get().strip(),
-                  "book_type": self.e_btype.get().strip(),
+                   "book_title": self.e_btitle.get().strip(),
+                   "book_type": self.type_code() or "SCC",
+                   "type_manual": self.type_manual,
                   "cover": self.book_cover,
                   "out": self.e_out.get().strip()})
 

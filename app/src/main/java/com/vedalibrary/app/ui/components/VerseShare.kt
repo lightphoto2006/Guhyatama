@@ -11,7 +11,7 @@ object VerseShare {
         "NOD" to "Нектар преданности", "NOI" to "Нектар наставлений",
         "TLC" to "Учение Шри Чайтаньи", "KB" to "Кришна", "BS" to "Брахма-самхита",
         "TQK" to "Учение царицы Кунти",
-        "SCC" to "ЧЧ", "SSB" to "ШБ", "SBG" to "БГ", "SBRS" to "БРС",
+        "SCC" to "ЧЧ", "SSB" to "ШБ", "SBG" to "БГ", "SBRS" to "БРС", "BBH" to "ББ",
         "BG-SS" to "БГ (Шридхар)", "AVC" to "Ананда Вриндавана-чампу"
     )
 
@@ -67,7 +67,7 @@ object VerseShare {
 
     /** Книги лекций Шьямакунды: в списках показываем только названия лекций (без тела) */
     fun isLectureBook(bookId: String?): Boolean =
-        bookId?.split("-")?.getOrNull(1)?.uppercase() in setOf("SCC", "SSB", "SBG", "SBRS")
+        bookId?.split("-")?.getOrNull(1)?.uppercase() in setOf("SCC", "SSB", "SBG", "SBRS", "BBH")
 
     private val PROSE_TYPES = setOf("GC", "CHB")
 
@@ -83,7 +83,7 @@ object VerseShare {
     fun isLectureLike(bookId: String?): Boolean {
         val t = bookId?.split("-")?.getOrNull(1)?.uppercase() ?: return false
         return t in setOf(
-            "SCC", "SSB", "SBG", "SBRS", "LBG", "LSB", "LCC", "LISO", "LTRS", "LTR", "TLKS"
+            "SCC", "SSB", "SBG", "SBRS", "BBH", "LBG", "LSB", "LCC", "LISO", "LTRS", "LTR", "TLKS"
         )
     }
 
