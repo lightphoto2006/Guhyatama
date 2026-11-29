@@ -162,6 +162,25 @@
           "vg": 11
         }
       ]
+    },
+    {
+      "key": "Syamakunda_BBH",
+      "title": "Брихад-Бхагаватамрита. Лекции",
+      "version": 1,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/809359910",
+      "notes": "Первая публикация. Лекции Шьямакунды прабху по «Брихад-бхагаватамрите»: 2 части, 3 главы, 14 лекций (нумерация непрерывная).",
+      "lang": "rus",
+      "auth": "github",
+      "size": 729088,
+      "sha256": "2b27e7e049fef4666f8d79e125c5f389b524f7d843840c6fe2a656dfb7f62bc9",
+      "fp": [
+        {
+          "t": "bbh",
+          "g": 1,
+          "v": 14,
+          "vg": 14
+        }
+      ]
     }
   ],
   "audio": [
