@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -85,6 +86,15 @@ fun ChapterScreen(
         onDispose { c.show(WindowInsetsCompat.Type.systemBars()) }
     }
     BackHandler(enabled = fullscreen) { fullscreen = false }
+    // Позиция при переключении прокрутка<->постранично
+    var pagedStart by remember { mutableStateOf(0) }
+    var currentPage by remember { mutableStateOf(0) }
+    var pendingListPos by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val density = LocalDensity.current
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val pageHeightPx = remember(screenH, density) {
+        with(density) { ((screenH - 120).dp).toPx().toInt().coerceAtLeast(1) }
+    }
     val findFocus = remember { FocusRequester() }
     LaunchedEffect(findOpen) {
         if (findOpen) try { findFocus.requestFocus() } catch (_: Exception) { }
@@ -145,6 +155,13 @@ fun ChapterScreen(
                 return@LaunchedEffect
             } catch (_: Exception) { }
             delay(250)
+        }
+    }
+    // Возврат из постраничного режима: прокрутить список к сохранённой позиции
+    LaunchedEffect(pendingListPos, paged) {
+        val p = pendingListPos ?: return@LaunchedEffect
+        if (!paged) {
+            try { listState.scrollToItem(p.first, p.second); pendingListPos = null } catch (_: Exception) { }
         }
     }
     // Уход с экрана (на стих и т.п.) — запоминаем место для кнопки «назад»
@@ -238,8 +255,19 @@ fun ChapterScreen(
                             modifier = Modifier.size(26.dp)
                         )
                     }
-                    // Переключатель постраничного/прокруточного режима
-                    IconButton(onClick = { clipScope.launch { vm.settings.setPagedMode(!paged) } }) {
+                    // Переключатель постраничного/прокруточного режима (с сохранением позиции)
+                    IconButton(onClick = {
+                        if (!paged) {
+                            val idx = listState.firstVisibleItemIndex
+                            val off = listState.firstVisibleItemScrollOffset
+                            pagedStart = if (isProse) (off / pageHeightPx) else idx
+                            currentPage = pagedStart
+                            clipScope.launch { vm.settings.setPagedMode(true) }
+                        } else {
+                            pendingListPos = if (isProse) (0 to currentPage * pageHeightPx) else (currentPage to 0)
+                            clipScope.launch { vm.settings.setPagedMode(false) }
+                        }
+                    }) {
                         Text(
                             if (paged) "📜" else "📑",
                             fontSize = 22.sp,
@@ -285,6 +313,8 @@ fun ChapterScreen(
                 lineSpacing = lineSp,
                 onVerse = onVerse,
                 onToggleFullscreen = { fullscreen = !fullscreen },
+                startPage = pagedStart,
+                onPageChange = { currentPage = it },
             )
         } else LazyColumn(
             Modifier.padding(pad).pointerInput(neighbors) {
@@ -370,6 +400,8 @@ private fun PagedReader(
     lineSpacing: Float,
     onVerse: (String) -> Unit,
     onToggleFullscreen: () -> Unit,
+    startPage: Int,
+    onPageChange: (Int) -> Unit,
 ) {
     val measurer = rememberTextMeasurer()
     val style = remember(fontSizeSp, lineSpacing) {
@@ -387,8 +419,9 @@ private fun PagedReader(
                 verses.map { PageItem(it.ref, it.full, it.row.id) }
             }
         }
-        val pagerState = rememberPagerState(pageCount = { pages.size })
-        LaunchedEffect(pages) { pagerState.scrollToPage(0) }
+        val pagerState = rememberPagerState(pageCount = { pages.size }, initialPage = startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))
+        LaunchedEffect(pages) { pagerState.scrollToPage(startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) }
+        LaunchedEffect(pagerState.currentPage) { onPageChange(pagerState.currentPage) }
         val scope = rememberCoroutineScope()
         Box(Modifier.fillMaxSize()) {
             VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { p ->
