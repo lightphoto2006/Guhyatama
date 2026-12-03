@@ -171,7 +171,9 @@ fun ChapterScreen(
             catch (_: Exception) { }
         }
     }
-    Scaffold(topBar = {
+    Scaffold(
+        contentWindowInsets = if (fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+        topBar = {
         if (!fullscreen) {
         if (findOpen) {
             Row(
@@ -239,7 +241,8 @@ fun ChapterScreen(
                         active = bm != null && bm?.verseId == null && bm?.chapterId == vm.chapterId,
                         style = MaterialTheme.typography.titleMedium,
                         onSave = {
-                            vm.saveChapterBookmark(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                            if (paged) vm.saveChapterBookmark(currentPage, 0)
+                            else vm.saveChapterBookmark(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                         },
                         onRemove = { vm.removeChapterBookmark() }
                     )
@@ -303,9 +306,10 @@ fun ChapterScreen(
         }
     }) { pad ->
         val lineSp = if (book?.id?.startsWith("epub-") == true) 0.9f else 1.35f
+        val contentMod = if (fullscreen) Modifier else Modifier.padding(pad)
         if (paged) {
             PagedReader(
-                modifier = Modifier.padding(pad),
+                modifier = contentMod,
                 verses = shownVerses,
                 isProse = isProse,
                 fontSizeSp = fontL,
@@ -317,7 +321,7 @@ fun ChapterScreen(
                 onPageChange = { currentPage = it },
             )
         } else LazyColumn(
-            Modifier.padding(pad).pointerInput(neighbors) {
+            contentMod.pointerInput(neighbors) {
                 var dx = 0f
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { _, d -> dx += d },
