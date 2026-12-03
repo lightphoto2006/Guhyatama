@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -61,6 +62,7 @@ class SettingsViewModel @Inject constructor(
     fun fontList(v: Float) = viewModelScope.launch { s.setFontListSize(v) }
     fun align(v: String) = viewModelScope.launch { s.setParaAlign(v) }
     fun mainView(v: String) = viewModelScope.launch { s.setMainView(v) }
+    fun setTheme(v: String) = viewModelScope.launch { s.setThemeMode(v) }
     fun bookSection(bookId: String, section: Int) = viewModelScope.launch { s.setBookSection(bookId, section) }
     /** Полное удаление книги: БД — одной транзакцией (deleteBookCascade),
      *  плюс аудио, обложный кэш-нет (у этой VM его нет) и файлы картинок */
@@ -131,6 +133,10 @@ class SettingsViewModel @Inject constructor(
         } catch (e: Exception) { _status.value = "Ошибка: ${e.message}" }
     }
     fun importDb(u: Uri) = importDbList(listOf(u))
+    fun cycleTheme() = viewModelScope.launch {
+        val cur = s.themeMode.first()
+        s.setThemeMode(when (cur) { "system" -> "light"; "light" -> "dark"; else -> "system" })
+    }
 
     /** Несколько .db за раз (множественный выбор) */
     fun importDbList(uris: List<Uri>) = viewModelScope.launch {
@@ -346,6 +352,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
     val fontL by vm.s.fontList.collectAsState(15f)
     val align by vm.s.paraAlign.collectAsState("justify")
     val view by vm.s.mainView.collectAsState("tiles")
+    val theme by vm.s.themeMode.collectAsState("system")
     val booksList by vm.books.collectAsState(emptyList())
     val sectionsMap by vm.bookSections.collectAsState(emptyMap())
     val packs by vm.audioPacks.collectAsState(emptyList())
@@ -424,6 +431,14 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
             item { Spacer(Modifier.height(12.dp)); Text("Обновления", style = MaterialTheme.typography.titleMedium) }
             item { com.vedalibrary.app.ui.components.UpdateSection(updateVm) }
             item { Spacer(Modifier.height(12.dp)); Text("Настройки отображения", style = MaterialTheme.typography.titleMedium) }
+            item {
+                Text("Тема", style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная").forEach { (v, l) ->
+                        FilterChip(theme == v, { vm.setTheme(v) }, { Text(l, maxLines = 1) })
+                    }
+                }
+            }
             item {
                 // Формат главного экрана: та же строка-сегмент, что «Выравнивание текста»
                 Text("Формат главного экрана", style = MaterialTheme.typography.bodyMedium)
