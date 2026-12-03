@@ -1,13 +1,13 @@
 {
   "catalogVersion": 1,
   "apk": {
-    "versionCode": 112,
-    "versionName": "1.3.64",
-    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.64/Guhyatama-1.3.64.apk",
-    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.64.apk",
-    "notes": "Постраничный режим прозы без обрезки строк, полноэкранный режим чтения, векторные иконки режима.",
-    "size": 6206648,
-    "sha256": "11e2cbccf70ae4d288bbd46cadd5bdfb906b5564ffebe10889d41e525c087f1f"
+    "versionCode": 113,
+    "versionName": "1.3.65",
+    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.65/Guhyatama-1.3.65.apk",
+    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.65.apk",
+    "notes": "Постраничный режим прозы, фулскрин, векторные иконки режима, исправлен выбор EPUB/DOCX и сохранение позиции чтения при возврате из Настроек.",
+    "size": 6206652,
+    "sha256": "49a03c1f9f061a9d32ecd5b3ba936f2b1d3b250aff9ea2a2d8ad55b98c98cfe3"
   },
   "books": [
     {
