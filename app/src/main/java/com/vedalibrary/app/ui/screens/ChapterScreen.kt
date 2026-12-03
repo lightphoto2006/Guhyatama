@@ -15,6 +15,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -27,6 +29,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -86,6 +91,7 @@ fun ChapterScreen(
     val clipScope = rememberCoroutineScope()
     val fontL by vm.settings.fontList.collectAsState(15f)
     val align by vm.settings.paraAlign.collectAsState("justify")
+    val paged by vm.settings.pagedMode.collectAsState(false)
     val listAlign = when (align) {
         "center" -> TextAlign.Center
         "justify" -> TextAlign.Justify
@@ -216,11 +222,20 @@ fun ChapterScreen(
                             modifier = Modifier.size(26.dp)
                         )
                     }
+                    // Переключатель постраничного/прокруточного режима
+                    IconButton(onClick = { clipScope.launch { vm.settings.setPagedMode(!paged) } }) {
+                        Text(
+                            if (paged) "📜" else "📑",
+                            fontSize = 22.sp,
+                            color = if (paged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
     }, bottomBar = {
-        Row(
+        // В постраничном режиме стрелки скрываем (листание — тап-зонами)
+        if (!paged) Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -242,7 +257,18 @@ fun ChapterScreen(
             )
         }
     }) { pad ->
-        LazyColumn(
+        val lineSp = if (book?.id?.startsWith("epub-") == true) 0.9f else 1.35f
+        if (paged) {
+            PagedReader(
+                modifier = Modifier.padding(pad),
+                verses = shownVerses,
+                isProse = isProse,
+                fontSizeSp = fontL,
+                align = listAlign,
+                lineSpacing = lineSp,
+                onVerse = onVerse,
+            )
+        } else LazyColumn(
             Modifier.padding(pad).pointerInput(neighbors) {
                 var dx = 0f
                 detectHorizontalDragGestures(
@@ -309,6 +335,122 @@ fun ChapterScreen(
 private fun cleanChapterTitle(t: String): String {
     val m = Regex("""^\s*\d+\.\s*(?=(?:Глава|Chapter)\s*\d+)""", RegexOption.IGNORE_CASE).find(t)
     return if (m != null) t.substring(m.range.last + 1).trim() else t
+}
+
+private data class PageItem(val ref: String?, val text: String, val id: String)
+
+/** Постраничный режим: одна страница на экран, листание тап-зонами по краям + свайп.
+ *  Стихи (не проза): страница = стих. Проза: страница = экран текста (авто-разбивка по высоте). */
+@Composable
+private fun PagedReader(
+    modifier: Modifier,
+    verses: List<com.vedalibrary.app.ui.vm.VerseItem>,
+    isProse: Boolean,
+    fontSizeSp: Float,
+    align: TextAlign,
+    lineSpacing: Float,
+    onVerse: (String) -> Unit,
+) {
+    val measurer = rememberTextMeasurer()
+    val style = remember(fontSizeSp, lineSpacing) {
+        TextStyle(fontFamily = com.vedalibrary.app.ui.theme.ReadFont, fontSize = fontSizeSp.sp, lineHeight = fontSizeSp.sp * lineSpacing)
+    }
+    BoxWithConstraints(modifier) {
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val pages = remember(verses, isProse, w, h, fontSizeSp, lineSpacing) {
+            if (isProse) {
+                val text = verses.joinToString("\n") { it.full }
+                val id = verses.firstOrNull()?.row?.id ?: ""
+                splitPages(text, measurer, style, w, (h * 0.94f).toInt()).map { PageItem(null, it, id) }
+            } else {
+                verses.map { PageItem(it.ref, it.full, it.row.id) }
+            }
+        }
+        val pagerState = rememberPagerState(pageCount = { pages.size })
+        LaunchedEffect(pages) { pagerState.scrollToPage(0) }
+        val scope = rememberCoroutineScope()
+        Box(Modifier.fillMaxSize()) {
+            VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { p ->
+                val item = pages[p]
+                Column(
+                    Modifier.fillMaxSize()
+                        .combinedClickable(onClick = { if (!isProse) onVerse(item.id) }, onLongClick = {})
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                ) {
+                    if (!item.ref.isNullOrBlank()) {
+                        Text(
+                            item.ref,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                        )
+                    }
+                    JustifiedPreviewText(
+                        item.text,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSizeSp = fontSizeSp,
+                        align = align,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineSpacing = lineSpacing,
+                    )
+                }
+            }
+            // Тап-зоны по краям
+            Box(
+                Modifier.align(androidx.compose.ui.Alignment.CenterStart)
+                    .width(64.dp).fillMaxHeight()
+                    .clickable {
+                        scope.launch {
+                            if (pagerState.currentPage > 0) pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                        }
+                    }
+            )
+            Box(
+                Modifier.align(androidx.compose.ui.Alignment.CenterEnd)
+                    .width(64.dp).fillMaxHeight()
+                    .clickable {
+                        scope.launch {
+                            if (pagerState.currentPage < pages.size - 1) pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                        }
+                    }
+            )
+            Text(
+                "${pagerState.currentPage + 1}/${pages.size}",
+                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 4.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Разбивка текста на страницы по высоте экрана (жадный бинарный поиск по длине). */
+private fun splitPages(text: String, measurer: TextMeasurer, style: TextStyle, maxWidth: Int, maxHeight: Int): List<String> {
+    if (maxWidth <= 0 || maxHeight <= 0) return listOf(text)
+    val out = ArrayList<String>()
+    var start = 0
+    val n = text.length
+    var guard = 0
+    while (start < n && guard++ < 20000) {
+        var lo = start + 1
+        var hi = n
+        var best = start + 1
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            val r = measurer.measure(text.substring(start, mid), style, constraints = Constraints(maxWidth = maxWidth))
+            if (r.size.height <= maxHeight) { best = mid; lo = mid + 1 } else hi = mid - 1
+        }
+        var end = best
+        if (end < n) {
+            val sp = text.lastIndexOf(' ', best)
+            if (sp > start) end = sp
+        }
+        val chunk = text.substring(start, end).trim()
+        if (chunk.isNotEmpty()) out += chunk
+        start = end
+        while (start < n && text[start] == ' ') start++
+    }
+    return out.ifEmpty { listOf(text) }
 }
 
 /** Общий список стихов главы: тап — детали, долгое нажатие — копировать/в избранное.

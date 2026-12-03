@@ -29,6 +29,7 @@ class ReaderSettings @Inject constructor(@ApplicationContext private val ctx: Co
     private val K_SHELF = booleanPreferencesKey("book_shelf_view")
     private val K_VIEW = stringPreferencesKey("main_view")
     private val K_THEME = stringPreferencesKey("theme_mode")
+    private val K_PAGED = booleanPreferencesKey("paged_mode")
 
     val showSanskrit = ctx.readerStore.data.map { it[K_SAN] ?: true }
     val showTranslit = ctx.readerStore.data.map { it[K_TRA] ?: true }
@@ -42,6 +43,8 @@ class ReaderSettings @Inject constructor(@ApplicationContext private val ctx: Co
     val paraAlign = ctx.readerStore.data.map { it[K_ALIGN] ?: "justify" }
     /** Тема: system|light|dark */
     val themeMode: kotlinx.coroutines.flow.Flow<String> = ctx.readerStore.data.map { it[K_THEME] ?: "system" }
+    /** Постраничный режим чтения (нижний уровень: стихи/главы) */
+    val pagedMode = ctx.readerStore.data.map { it[K_PAGED] ?: false }
     /** Формат главного экрана: tiles|shelf|list. Старый свитч K_SHELF
      *  читаем на миграцию (полка=true), сам он больше не записывается */
     val mainView: kotlinx.coroutines.flow.Flow<String> = ctx.readerStore.data.map { prefs ->
@@ -97,6 +100,7 @@ class ReaderSettings @Inject constructor(@ApplicationContext private val ctx: Co
     suspend fun setFontListSize(v: Float) = set(K_FONT_L, v)
     suspend fun setParaAlign(v: String) = set(K_ALIGN, v)
     suspend fun setThemeMode(v: String) = set(K_THEME, v)
+    suspend fun setPagedMode(v: Boolean) = set(K_PAGED, v)
     suspend fun setMainView(v: String) = set(K_VIEW, v)
 
     /** Положить книгу в секцию вручную (перекрывает defaultSection).
