@@ -360,7 +360,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
     val status by vm.status.collectAsState(null)
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u: Uri? -> u?.let { vm.importPdf(it) } }
-    val pickDocx = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->
+    val pickDocx = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u: Uri? ->
         u?.let {
             var name: String? = null
             try {
@@ -372,7 +372,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
             vm.importDocx(it, name)
         }
     }
-    val pickEpub = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->
+    val pickEpub = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u: Uri? ->
         u?.let {
             var name: String? = null
             try {
@@ -403,8 +403,8 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickPdf.launch("application/pdf") }) { Text("PDF") }
-                        OutlinedButton(onClick = { pickDocx.launch(arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) { Text("DOCX") }
-                        OutlinedButton(onClick = { pickEpub.launch(arrayOf("application/epub+zip")) }) { Text("EPUB") }
+                        OutlinedButton(onClick = { pickDocx.launch("*/*") }) { Text("DOCX") }
+                        OutlinedButton(onClick = { pickEpub.launch("*/*") }) { Text("EPUB") }
                     }
                     Text("Лекции и книги: PDF / DOCX / EPUB.", style = MaterialTheme.typography.bodySmall)
                 }

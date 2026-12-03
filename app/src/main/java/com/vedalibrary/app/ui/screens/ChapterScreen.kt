@@ -68,12 +68,12 @@ fun ChapterScreen(
     onChapterReplace: (String) -> Unit = {},
     vm: ChapterViewModel = hiltViewModel()
 ) {
-    val chapter by vm.chapter.collectAsState(null)
-    val book by vm.book.collectAsState(null)
-    val verses by vm.verses.collectAsState(emptyList())
-    val illus by vm.illustrations.collectAsState(emptyList())
+    val chapter by vm.chapter.collectAsState()
+    val book by vm.book.collectAsState()
+    val verses by vm.verses.collectAsState()
+    val illus by vm.illustrations.collectAsState()
     val bm by vm.bookmark.collectAsState(null)
-    val favoriteIds by vm.favoriteIds.collectAsState(emptySet())
+    val favoriteIds by vm.favoriteIds.collectAsState()
     val ctx = LocalContext.current
     val land = androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // Проза (Гопала-чампу, Чайтанья-Бхагавата): глава — длинный текст,
@@ -99,8 +99,8 @@ fun ChapterScreen(
     }
     BackHandler(enabled = fullscreen) { fullscreen = false }
     // Позиция при переключении прокрутка<->постранично (старт из закладки)
-    var pagedStart by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else 0) }
-    var currentPage by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else 0) }
+    var pagedStart by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else vm.lastPage) }
+    var currentPage by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else vm.lastPage) }
     var pendingListPos by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val density = LocalDensity.current
     val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
@@ -130,7 +130,8 @@ fun ChapterScreen(
     val clipScope = rememberCoroutineScope()
     val fontL by vm.settings.fontList.collectAsState(15f)
     val align by vm.settings.paraAlign.collectAsState("justify")
-    val paged by vm.settings.pagedMode.collectAsState(false)
+    val pagedOpt by vm.settings.pagedMode.collectAsState(initial = null)
+    val paged = pagedOpt ?: false
     val listAlign = when (align) {
         "center" -> TextAlign.Center
         "justify" -> TextAlign.Justify
@@ -167,18 +168,22 @@ fun ChapterScreen(
         // исключения — он применяется вхолостую, а якорь сгорает зря.
         // Не дождались — якорь НЕ гасим, повторим при следующем входе
         var waited = 0
-        while (vm.verses.value.isEmpty() && waited < 5000) {
+        while ((vm.verses.value.isEmpty() || pagedOpt == null) && waited < 5000) {
             delay(50)
             waited += 50
         }
-        if (vm.verses.value.isEmpty()) return@LaunchedEffect
-        repeat(4) {
+        if (vm.verses.value.isEmpty() || pagedOpt != false) return@LaunchedEffect
+        repeat(10) {
             try {
                 listState.scrollToItem(i.first, i.second)
-                if (pending) vm.anchorDone()
-                return@LaunchedEffect
+                val ok = listState.firstVisibleItemIndex == i.first &&
+                    (i.second == 0 || listState.firstVisibleItemScrollOffset >= (i.second * 0.8f).toInt())
+                if (ok) {
+                    if (pending) vm.anchorDone()
+                    return@LaunchedEffect
+                }
             } catch (_: Exception) { }
-            delay(250)
+            delay(100)
         }
     }
     // Возврат из постраничного режима: прокрутить список к сохранённой позиции
@@ -188,11 +193,15 @@ fun ChapterScreen(
             try { listState.scrollToItem(p.first, p.second); pendingListPos = null } catch (_: Exception) { }
         }
     }
-    // Уход с экрана (на стих и т.п.) — запоминаем место для кнопки «назад»
+    // Уход с экрана (на стих, в настройки и т.п.) — запоминаем место для возврата «назад»
+    val latestPaged by rememberUpdatedState(paged)
+    val latestPage by rememberUpdatedState(currentPage)
     DisposableEffect(vm.chapterId) {
         onDispose {
-            try { vm.savePos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) }
-            catch (_: Exception) { }
+            try {
+                if (latestPaged) vm.lastPage = latestPage
+                else vm.savePos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+            } catch (_: Exception) { }
         }
     }
     Scaffold(
@@ -332,7 +341,9 @@ fun ChapterScreen(
     }) { pad ->
         val lineSp = if (book?.id?.startsWith("epub-") == true || shownVerses.firstOrNull()?.row?.bookId?.startsWith("epub-") == true) 0.9f else 1.35f
         val contentMod = if (fullscreen) Modifier else Modifier.padding(pad)
-        if (paged) {
+        if (pagedOpt == null) {
+            Box(contentMod.fillMaxSize())
+        } else if (paged) {
             if (isProse) {
                 ProsePaged(
                     modifier = contentMod,
@@ -341,7 +352,9 @@ fun ChapterScreen(
                     align = listAlign,
                     lineSpacing = lineSp,
                     startPage = pagedStart,
-                    onPageChange = { currentPage = it; pagedStart = it },
+                    initialChar = vm.lastProseChar,
+                    onCharChange = { vm.lastProseChar = it },
+                    onPageChange = { currentPage = it; pagedStart = it; vm.lastPage = it },
                     fullscreen = fullscreen,
                     onToggleFullscreen = toggleFullscreen,
                 )
@@ -355,7 +368,7 @@ fun ChapterScreen(
                 onVerse = onVerse,
                 onToggleFullscreen = toggleFullscreen,
                 startPage = pagedStart,
-                onPageChange = { currentPage = it; pagedStart = it },
+                onPageChange = { currentPage = it; pagedStart = it; vm.lastPage = it },
                 fullscreen = fullscreen,
             )
         } else LazyColumn(
@@ -470,7 +483,9 @@ private fun PagedReader(
         }
         val pagerState = rememberPagerState(pageCount = { pages.size }, initialPage = startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))
         LaunchedEffect(pages) { pagerState.scrollToPage(startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) }
-        LaunchedEffect(pagerState.currentPage) { onPageChange(pagerState.currentPage) }
+        LaunchedEffect(pagerState.currentPage, pages.size) {
+            if (pages.isNotEmpty()) onPageChange(pagerState.currentPage)
+        }
         val scope = rememberCoroutineScope()
         Box(Modifier.fillMaxSize()) {
             VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { p ->
@@ -545,6 +560,8 @@ private fun ProsePaged(
     align: TextAlign,
     lineSpacing: Float,
     startPage: Int,
+    initialChar: Int,
+    onCharChange: (Int) -> Unit,
     onPageChange: (Int) -> Unit,
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
@@ -559,7 +576,7 @@ private fun ProsePaged(
     val topPadDp = 16.dp
     val botPadDp = if (fullscreen) 16.dp else 22.dp
     var page by rememberSaveable { mutableStateOf(startPage) }
-    var anchorChar by rememberSaveable { mutableStateOf(-1) }
+    var anchorChar by rememberSaveable { mutableStateOf(initialChar) }
 
     val tv = remember {
         com.vedalibrary.app.ui.components.newJustifyTextView(ctx).apply {
@@ -629,6 +646,7 @@ private fun ProsePaged(
                 page = page.coerceIn(0, pages.lastIndex)
                 anchorChar = pages[page].startChar
             }
+            onCharChange(anchorChar)
             onPageChange(page)
         }
 
@@ -638,6 +656,7 @@ private fun ProsePaged(
             val next = target.coerceIn(0, pages.lastIndex)
             page = next
             anchorChar = pages[next].startChar
+            onCharChange(anchorChar)
             onPageChange(next)
         }
 
@@ -688,6 +707,7 @@ private fun ProsePaged(
                             val l = v.layout
                             val topY = if (l != null && cur.startLine < l.lineCount) l.getLineTop(cur.startLine) else 0
                             if (v.scrollY != topY) v.scrollTo(0, topY)
+                            v.post { if (v.scrollY != topY) v.scrollTo(0, topY) }
                         }
                     )
                 }

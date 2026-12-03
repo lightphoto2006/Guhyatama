@@ -514,6 +514,8 @@ class ChapterViewModel @Inject constructor(
         private set
     var lastOffset: Int = startOffset
         private set
+    var lastPage: Int = startIndex
+    var lastProseChar: Int = -1
     fun anchorDone() { anchorPending = false }
     fun savePos(i: Int, o: Int) {
         if (anchorPending) {
