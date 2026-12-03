@@ -25,6 +25,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.vedalibrary.app.data.backup.BackupManager
 import com.vedalibrary.app.data.library.LibraryDbImporter
 import com.vedalibrary.app.data.importer.DocxImporter
+import com.vedalibrary.app.data.importer.EpubImporter
 import com.vedalibrary.app.data.importer.PdfImporter
 import com.vedalibrary.app.data.importer.TxtImporter
 import com.vedalibrary.app.data.settings.ReaderSettings
@@ -49,6 +50,7 @@ class SettingsViewModel @Inject constructor(
     private val txt: TxtImporter,
     private val pdf: PdfImporter,
     private val docx: DocxImporter,
+    private val epub: EpubImporter,
     private val gdb: LibraryDbImporter,
     private val backup: BackupManager,
     private val db: com.vedalibrary.app.data.local.AppDatabase,
@@ -117,6 +119,14 @@ class SettingsViewModel @Inject constructor(
             _status.value = "Импорт DOCX…"
             val display = name ?: "Импорт DOCX"
             docx.import(u, display.substringBeforeLast('.', display))
+            _status.value = "Готово"
+        } catch (e: Exception) { _status.value = "Ошибка: ${e.message}" }
+    }
+    fun importEpub(u: Uri, name: String?) = viewModelScope.launch {
+        try {
+            _status.value = "Импорт EPUB…"
+            val display = name ?: "Импорт EPUB"
+            epub.import(u, display.substringBeforeLast('.', display))
             _status.value = "Готово"
         } catch (e: Exception) { _status.value = "Ошибка: ${e.message}" }
     }
@@ -355,6 +365,18 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
             vm.importDocx(it, name)
         }
     }
+    val pickEpub = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->
+        u?.let {
+            var name: String? = null
+            try {
+                ctx.contentResolver.query(it, null, null, null, null)?.use { c ->
+                    val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (c.moveToFirst() && i >= 0) name = c.getString(i)
+                }
+            } catch (_: Exception) { }
+            vm.importEpub(it, name)
+        }
+    }
     val exportNotes = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u: Uri? -> u?.let { vm.exportBackup(it) } }
     val importNotes = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { u: Uri? -> u?.let { vm.importBackup(it) } }
     LaunchedEffect(Unit) { vm.autoBackupIfDue() }
@@ -375,8 +397,9 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickPdf.launch("application/pdf") }) { Text("PDF") }
                         OutlinedButton(onClick = { pickDocx.launch(arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) { Text("DOCX") }
+                        OutlinedButton(onClick = { pickEpub.launch(arrayOf("application/epub+zip")) }) { Text("EPUB") }
                     }
-                    Text("Лекции и книги: PDF / DOCX.", style = MaterialTheme.typography.bodySmall)
+                    Text("Лекции и книги: PDF / DOCX / EPUB.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             item {

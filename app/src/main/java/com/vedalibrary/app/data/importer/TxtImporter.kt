@@ -34,8 +34,23 @@ class TxtImporter @Inject constructor(
     suspend fun importText(raw: String, title: String): String {
         val cleaned = cleaner.clean(raw)
         val parsed = splitter.split(cleaned)
-        val bookId = "import-" + UUID.randomUUID().toString().take(8)
-        val words = if (cleaned.isBlank()) 0 else cleaned.count { it.isWhitespace() } + 1
+        return importParsed(title, parsed)
+    }
+
+    /**
+     * Вставка уже готовых глав (например, EPUB: один файл = одна глава) без
+     * нарезки ChapterSplitter. Абзац = Verse, number = "абз. N".
+     * idPrefix — префикс id книги ("import" / "epub"); truncateText=false — не резать
+     * text до 2000 (для глав-целиком, когда абзац один и содержит весь текст).
+     */
+    suspend fun importParsed(
+        title: String,
+        parsed: List<ParsedChapter>,
+        idPrefix: String = "import",
+        truncateText: Boolean = true
+    ): String {
+        val bookId = "$idPrefix-" + UUID.randomUUID().toString().take(8)
+        val words = parsed.sumOf { c -> c.paragraphs.sumOf { p -> (if (p.isBlank()) 0 else p.count { it.isWhitespace() } + 1) } }
         // Вся цепочка (книга → главы → стхи чанками → ссылки → ready) — ОДНА
         // транзакция: раньше отдельные вставки оставляли при падении невосстановимую
         // полукнигу с isReady=false. Откат = книги как будто и не было.
@@ -45,7 +60,7 @@ class TxtImporter @Inject constructor(
             db.library().upsertChapters(chapters)
             val verses = parsed.flatMapIndexed { ci, c ->
                 c.paragraphs.mapIndexed { pi, p ->
-                    Verse("$bookId/$ci/$pi", "$bookId/$ci", bookId, "абз. ${pi + 1}", null, p.take(2000), p, "стр. ${pi + 1}")
+                    Verse("$bookId/$ci/$pi", "$bookId/$ci", bookId, "абз. ${pi + 1}", null, if (truncateText) p.take(2000) else p, p, "стр. ${pi + 1}")
                 }
             }
             // Batch-вставки чанками по 500 для оптимизации

@@ -460,7 +460,8 @@ fun JustifiedPreviewText(
     modifier: Modifier = Modifier,
     fontSizeSp: Float = 15f,
     align: TextAlign = TextAlign.Justify,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    lineSpacing: Float = 1.35f
 ) {
     val colorOs = remember { isColorOs() }
     val center = align == TextAlign.Center
@@ -474,7 +475,7 @@ fun JustifiedPreviewText(
             fontSize = fontSizeSp.sp,
             textAlign = align,
             color = color,
-            lineHeight = fontSizeSp.sp * 1.35f
+            lineHeight = fontSizeSp.sp * lineSpacing
         )
         return
     }
@@ -495,7 +496,7 @@ fun JustifiedPreviewText(
             tv.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
             readTypeface(tv.context, false)?.let { tv.typeface = it }
                 ?: tv.setTypeface(null, android.graphics.Typeface.NORMAL)
-            tv.setLineSpacing(0f, 1.35f)
+            tv.setLineSpacing(0f, lineSpacing)
             tv.gravity = if (center) Gravity.CENTER_HORIZONTAL else Gravity.START
             tv.textAlignment = if (center) android.view.View.TEXT_ALIGNMENT_CENTER
             else android.view.View.TEXT_ALIGNMENT_INHERIT

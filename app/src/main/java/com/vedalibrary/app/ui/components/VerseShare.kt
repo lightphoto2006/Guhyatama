@@ -74,7 +74,10 @@ object VerseShare {
     /** Прозаические книги (целая глава — один кусок): перевод обычным начертанием,
      *  как тела лекций, а не жирным (жирный — только для коротких переводов стихов). */
     fun isProseBook(bookId: String?): Boolean {
-        val t = bookId?.split("-")?.getOrNull(1)?.uppercase() ?: return false
+        if (bookId.isNullOrBlank()) return false
+        // Импорт EPUB: глава — цельный текст без разбивки на стихи/абзацы.
+        if (bookId.startsWith("epub-")) return true
+        val t = bookId.split("-").getOrNull(1)?.uppercase() ?: return false
         return t in PROSE_TYPES
     }
 

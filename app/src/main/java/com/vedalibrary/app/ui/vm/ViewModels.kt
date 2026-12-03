@@ -457,6 +457,11 @@ class ReaderViewModel @Inject constructor(
     fun openChapterOrVerse(chapterId: String, onVerse: (String) -> Unit, onChapter: (String) -> Unit) =
         viewModelScope.launch {
             try {
+                // Проза (EPUB и т.п.): глава — цельный текст, всегда открываем главу,
+                // а не «стих» (иначе один стих главы уводил бы в экран деталей по центру).
+                if (com.vedalibrary.app.ui.components.VerseShare.isProseBook(bookId)) {
+                    onChapter(chapterId); return@launch
+                }
                 val ids = withContext(Dispatchers.IO) { db.library().verseIds(chapterId) }
                 if (ids.size == 1) onVerse(ids[0]) else onChapter(chapterId)
             } catch (_: Exception) { onChapter(chapterId) }

@@ -392,6 +392,8 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
                         )
                     }
                     val listSize = if (fontSizeSp > 0) fontSizeSp.sp else MaterialTheme.typography.bodyMedium.fontSize
+                    // EPUB: межстрочный интервал вдвое меньше (сплошной текст главы).
+                    val lineSp = if (item.row.bookId.startsWith("epub-")) 0.9f else 1.35f
                     // На ColorOS Compose-Justify молча не работает — там бокс
                     // переключается на ручную доводку (JustifyTextView), на остальном
                     // — ровно этот Compose Text, что был
@@ -400,7 +402,8 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
                         modifier = Modifier.fillMaxWidth(),
                         fontSizeSp = listSize.value,
                         align = textAlign,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineSpacing = lineSp
                     )
                 }
             }
