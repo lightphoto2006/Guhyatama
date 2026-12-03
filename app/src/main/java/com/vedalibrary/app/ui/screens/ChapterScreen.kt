@@ -26,7 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -70,6 +75,16 @@ fun ChapterScreen(
     }
     var findOpen by remember { mutableStateOf(false) }
     var findQ by remember { mutableStateOf("") }
+    // Фулскрин-режим: только текст, без панелей и системных полос. Вкл/выкл — двойной тап по центру.
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    val view = LocalView.current
+    DisposableEffect(fullscreen) {
+        val c = WindowCompat.getInsetsController((view.context as android.app.Activity).window, view)
+        if (fullscreen) c.hide(WindowInsetsCompat.Type.systemBars())
+        else c.show(WindowInsetsCompat.Type.systemBars())
+        onDispose { c.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    BackHandler(enabled = fullscreen) { fullscreen = false }
     val findFocus = remember { FocusRequester() }
     LaunchedEffect(findOpen) {
         if (findOpen) try { findFocus.requestFocus() } catch (_: Exception) { }
@@ -140,6 +155,7 @@ fun ChapterScreen(
         }
     }
     Scaffold(topBar = {
+        if (!fullscreen) {
         if (findOpen) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
@@ -233,9 +249,10 @@ fun ChapterScreen(
                 }
             }
         }
+        }
     }, bottomBar = {
-        // В постраничном режиме стрелки скрываем (листание — тап-зонами)
-        if (!paged) Row(
+        // В постраничном и фулскрин-режимах стрелки скрываем
+        if (!paged && !fullscreen) Row(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -267,6 +284,7 @@ fun ChapterScreen(
                 align = listAlign,
                 lineSpacing = lineSp,
                 onVerse = onVerse,
+                onToggleFullscreen = { fullscreen = !fullscreen },
             )
         } else LazyColumn(
             Modifier.padding(pad).pointerInput(neighbors) {
@@ -325,7 +343,8 @@ fun ChapterScreen(
                         }
                     }
                 },
-                onCards = { vm.toCards(it) }
+                onCards = { vm.toCards(it) },
+                onToggleFullscreen = { fullscreen = !fullscreen }
             )
         }
     }
@@ -350,6 +369,7 @@ private fun PagedReader(
     align: TextAlign,
     lineSpacing: Float,
     onVerse: (String) -> Unit,
+    onToggleFullscreen: () -> Unit,
 ) {
     val measurer = rememberTextMeasurer()
     val style = remember(fontSizeSp, lineSpacing) {
@@ -375,7 +395,11 @@ private fun PagedReader(
                 val item = pages[p]
                 Column(
                     Modifier.fillMaxSize()
-                        .combinedClickable(onClick = { if (!isProse) onVerse(item.id) }, onLongClick = {})
+                        .combinedClickable(
+                            onClick = { if (!isProse) onVerse(item.id) },
+                            onLongClick = {},
+                            onDoubleClick = { onToggleFullscreen() }
+                        )
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                 ) {
                     if (!item.ref.isNullOrBlank()) {
@@ -463,7 +487,8 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
     favoriteIds: Set<String> = emptySet(),
     onVerse: (String) -> Unit,
     onCopy: (String) -> Unit,
-    onCards: (String) -> Unit
+    onCards: (String) -> Unit,
+    onToggleFullscreen: () -> Unit
 ) {
     items(verses, key = { it.row.id }) { item ->
         // Лекции целиком живут в translation (десятки КБ): в списке их нет вообще,
@@ -494,7 +519,8 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
                 Modifier.fillMaxWidth()
                     .combinedClickable(
                         onClick = { if (!isProse) onVerse(item.row.id) },
-                        onLongClick = { showMenu = true }
+                        onLongClick = { showMenu = true },
+                        onDoubleClick = { onToggleFullscreen() }
                     )
                     .padding(horizontal = 8.dp, vertical = 8.dp)
             ) {

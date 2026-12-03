@@ -132,7 +132,8 @@ fun ReaderScreen(
                             }
                         }
                     },
-                    onCards = { vm.toCards(it) }
+                    onCards = { vm.toCards(it) },
+                    onToggleFullscreen = {}
                 )
             }
         } else {
