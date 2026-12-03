@@ -461,7 +461,8 @@ fun JustifiedPreviewText(
     fontSizeSp: Float = 15f,
     align: TextAlign = TextAlign.Justify,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    lineSpacing: Float = 1.35f
+    lineSpacing: Float = 1.35f,
+    wrapHyphens: Boolean = true
 ) {
     val colorOs = remember { isColorOs() }
     val center = align == TextAlign.Center
@@ -503,6 +504,7 @@ fun JustifiedPreviewText(
             // Ручная доводка — только «по ширине» и не центр (как в HtmlText)
             val manual = justify && !center
             tv.justifyManual = manual
+            tv.wrapHyphens = wrapHyphens
             tv.eraseArgb = bgArgb
             if (justify && !center && Build.VERSION.SDK_INT >= 26) {
                 // Стоковую оправку на ColorOS держим выключенной: место ей —
@@ -527,8 +529,9 @@ fun JustifiedPreviewText(
  *  (их позиции считает стоковый layout) — диапазон тянется повторным long-press.
  *  Включается только из HtmlText при justify && !center && isColorOs();
  *  на прочих аппаратах класс просто дублирует TextView. */
-private class JustifyTextView(ctx: android.content.Context) : android.widget.TextView(ctx) {
+internal class JustifyTextView(ctx: android.content.Context) : android.widget.TextView(ctx) {
     var justifyManual: Boolean = false
+    var wrapHyphens: Boolean = true
     var eraseArgb: Int = android.graphics.Color.BLACK
 
     private var rawSource: CharSequence? = null
@@ -547,7 +550,7 @@ private class JustifyTextView(ctx: android.content.Context) : android.widget.Tex
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (justifyManual) {
+        if (justifyManual && wrapHyphens) {
             val avail = MeasureSpec.getSize(widthMeasureSpec) - compoundPaddingLeft - compoundPaddingRight
             val src = rawSource
             if (avail > 40 && src != null && (avail != wrappedWidth || textSize != wrappedSize)) {
@@ -819,7 +822,7 @@ private class JustifyTextView(ctx: android.content.Context) : android.widget.Tex
     /** Оправляемые строки: стоковая строка стирается, выделение красится фоном
      *  (таким же цветом, как сток), слова рисуются с растянутыми gap-ами.
      *  Выделение больше НЕ выключает оправку — текст не прыгает при long-press. */
-    private fun paintManual(canvas: android.graphics.Canvas) {
+    private fun paintManual(canvas: android.graphics.Canvas, applyScrollOffset: Boolean = false) {
         val layout = layout ?: return
         val sp = text as? android.text.Spanned ?: return
         val targetW = (width - paddingLeft - paddingRight).toFloat()
@@ -831,9 +834,21 @@ private class JustifyTextView(ctx: android.content.Context) : android.widget.Tex
         val selPaint = if (selS >= 0 && selE > selS) {
             android.graphics.Paint().apply { color = highlightColor }
         } else null
+        val clip = android.graphics.Rect()
+        val hasClip = canvas.getClipBounds(clip)
+        val firstLine = if (hasClip) {
+            val topInLayout = clip.top - compoundPaddingTop + (if (applyScrollOffset) scrollY else 0)
+            layout.getLineForVertical(topInLayout).coerceIn(0, (layout.lineCount - 1).coerceAtLeast(0))
+        } else 0
+        val lastLine = if (hasClip) {
+            val botInLayout = clip.bottom - compoundPaddingTop + (if (applyScrollOffset) scrollY else 0)
+            layout.getLineForVertical(botInLayout).coerceIn(firstLine, (layout.lineCount - 1).coerceAtLeast(0))
+        } else (layout.lineCount - 1)
         canvas.save()
-        canvas.translate((compoundPaddingLeft - scrollX).toFloat(), (compoundPaddingTop - scrollY).toFloat())
-        for (line in 0 until layout.lineCount) {
+        val tx = if (applyScrollOffset) (compoundPaddingLeft - scrollX).toFloat() else compoundPaddingLeft.toFloat()
+        val ty = if (applyScrollOffset) (compoundPaddingTop - scrollY).toFloat() else compoundPaddingTop.toFloat()
+        canvas.translate(tx, ty)
+        for (line in firstLine..lastLine) {
             val segs = lineSegs(line) ?: continue
             val top = layout.getLineTop(line).toFloat()
             val bottom = layout.getLineBottom(line).toFloat()
@@ -873,7 +888,7 @@ private class JustifyTextView(ctx: android.content.Context) : android.widget.Tex
 
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
-        if (justifyManual) paintManual(canvas)
+        if (justifyManual) paintManual(canvas, applyScrollOffset = false)
     }
 
     override fun draw(canvas: android.graphics.Canvas) {
@@ -884,8 +899,111 @@ private class JustifyTextView(ctx: android.content.Context) : android.widget.Tex
         // Побочно стираются хэндлы: их позиции привязаны к стоковому layout,
         // невосстановимы без reflection — диапазон тянется повторным long-press,
         // меню «В заметку» и копирование работают.
-        if (justifyManual && hasRealSelection()) paintManual(canvas)
+        if (justifyManual && hasRealSelection()) paintManual(canvas, applyScrollOffset = true)
     }
+}
+
+/** Точная разбивка текста на страницы по высоте: раскладку считает тот же
+ *  JustifyTextView, что и рисует (с переносами), поэтому ни одна строка не теряется.
+ *  Возвращает список чанков; каждый влезает в heightPx при ширине widthPx. */
+internal fun justifyPageChunks(
+    ctx: android.content.Context,
+    text: String,
+    widthPx: Int,
+    heightPx: Int,
+    textSizePx: Float,
+    lineSpacingMult: Float
+): List<String> {
+    if (widthPx <= 0 || heightPx <= 0) return listOf(text)
+    val tv = JustifyTextView(ctx)
+    tv.setTextIsSelectable(false)
+    tv.justifyManual = true
+    tv.wrapHyphens = true
+    tv.eraseArgb = 0
+    tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSizePx)
+    tv.setLineSpacing(0f, lineSpacingMult)
+    readTypeface(ctx, false)?.let { tv.typeface = it }
+        ?: tv.setTypeface(null, android.graphics.Typeface.NORMAL)
+    tv.setText(android.text.SpannableString(text))
+    tv.measure(
+        android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY),
+        android.view.View.MeasureSpec.makeMeasureSpec(heightPx, android.view.View.MeasureSpec.AT_MOST)
+    )
+    val layout = tv.layout ?: return listOf(text)
+    // ВАЖНО: раскладка содержит вставленные «-\n» (гифенация), поэтому чанки
+    // берём из изменённого текста tv.text, а не из исходного (иначе смещения
+    // выходят за границы и substring падает)
+    val mod = tv.text.toString()
+    val n = layout.lineCount
+    if (n <= 0) return listOf(text)
+    val out = ArrayList<String>()
+    var line = 0
+    var guard = 0
+    while (line < n && guard++ < 100000) {
+        var end = line
+        while (end < n && layout.getLineBottom(end) - layout.getLineTop(line) <= heightPx) end++
+        if (end == line) end = line + 1
+        val s = layout.getLineStart(line)
+        val e = layout.getLineEnd(end - 1)
+        val chunk = mod.substring(s, e).trim()
+        if (chunk.isNotEmpty()) out += chunk
+        line = end
+    }
+    return out.ifEmpty { listOf(text) }
+}
+
+/** Точная высота одной строки у JustifyTextView (тот же класс, что и рисует). */
+internal fun newJustifyTextView(ctx: android.content.Context): JustifyTextView = JustifyTextView(ctx)
+internal fun justifiedLineHeight(ctx: android.content.Context, textSizePx: Float, lineSpacingMult: Float): Int {
+    val tv = JustifyTextView(ctx)
+    tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSizePx)
+    tv.setLineSpacing(0f, lineSpacingMult)
+    readTypeface(ctx, false)?.let { tv.typeface = it }
+    tv.setText("X")
+    tv.measure(
+        android.view.View.MeasureSpec.makeMeasureSpec(200, android.view.View.MeasureSpec.EXACTLY),
+        android.view.View.MeasureSpec.makeMeasureSpec(200, android.view.View.MeasureSpec.AT_MOST)
+    )
+    val l = tv.layout ?: return (textSizePx * lineSpacingMult * 1.2f).toInt().coerceAtLeast(1)
+    return (if (l.lineCount > 1) l.getLineTop(1) - l.getLineTop(0) else l.height).coerceAtLeast(1)
+}
+
+/** Точная разбивка через StaticLayout (тот же движок, что у TextView) с тем же
+ *  шрифтом и множителем интервала. Без гифенации — смещения = исходный текст.
+ *  Рендер должен идти с wrapHyphens=false, тогда раскладка совпадает 1:1. */
+internal fun staticPageChunks(
+    ctx: android.content.Context,
+    text: String,
+    widthPx: Int,
+    heightPx: Int,
+    textSizePx: Float,
+    lineSpacingMult: Float
+): List<String> {
+    if (widthPx <= 0 || heightPx <= 0) return listOf(text)
+    val paint = android.text.TextPaint().apply {
+        textSize = textSizePx
+        readTypeface(ctx, false)?.let { typeface = it }
+    }
+    val layout = android.text.StaticLayout(
+        text, paint, widthPx,
+        android.text.Layout.Alignment.ALIGN_NORMAL, lineSpacingMult, 0f, false
+    )
+    val n = layout.lineCount
+    if (n <= 0) return listOf(text)
+    val out = ArrayList<String>()
+    var line = 0
+    var guard = 0
+    while (line < n && guard++ < 100000) {
+        var end = line
+        while (end < n && layout.getLineBottom(end) - layout.getLineTop(line) <= heightPx) end++
+        if (end == line) end = line + 1
+        val s = layout.getLineStart(line)
+        val e = layout.getLineEnd(end - 1)
+        val chunk = text.substring(s, e).trim()
+        if (chunk.isNotEmpty()) out += chunk
+        line = end
+    }
+    return out.ifEmpty { listOf(text) }
 }
 
 /** ColorOS-семейство (Oppo/OnePlus/Realme): местами чудит нативный Layout —

@@ -69,11 +69,10 @@ fun VedaNavGraph() {
                               Routes.ASK, Routes.ASK_EDIT)
     val inReading = cur in readingRoutes
     Scaffold(
+        contentWindowInsets = if (com.vedalibrary.app.ui.util.ReadingFullscreen.active.value) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         bottomBar = {
-            // Низкая панель (значки те же 30sp) + ОТДЕЛЬНАЯ зона под системные кнопки.
-            // Фикс. высота съедала бы внутренний инсет панели (вкладки под кнопками
-            // «назад/домой»), поэтому инсет — спейсером снизу: в жестовом режиме он ~0,
-            // в кнопочном — высота системной панели. UI адаптируется сам
+            // В фулскрин-режиме чтения внешняя навигация скрыта
+            if (!com.vedalibrary.app.ui.util.ReadingFullscreen.active.value) {
             Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
                 NavigationBar(
                     modifier = Modifier.height(if (land) 34.dp else 60.dp),
@@ -110,6 +109,7 @@ fun VedaNavGraph() {
                         WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
                     )
                 )
+            }
             }
         }
     ) { pad ->

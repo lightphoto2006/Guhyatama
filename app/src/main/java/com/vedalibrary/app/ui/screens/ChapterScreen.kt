@@ -8,11 +8,14 @@ import android.content.res.Configuration
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.VerticalPager
@@ -23,9 +26,13 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -71,8 +78,8 @@ fun ChapterScreen(
     val land = androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // Проза (Гопала-чампу, Чайтанья-Бхагавата): глава — длинный текст,
     // шапку показываем одной строкой «Произведение — Глава N»
-    val isProse = remember(book?.id) {
-        com.vedalibrary.app.ui.components.VerseShare.isProseBook(book?.id)
+    val isProse = remember(book?.id, verses.firstOrNull()?.row?.bookId) {
+        com.vedalibrary.app.ui.components.VerseShare.isProseBook(book?.id ?: verses.firstOrNull()?.row?.bookId)
     }
     var findOpen by remember { mutableStateOf(false) }
     var findQ by remember { mutableStateOf("") }
@@ -80,21 +87,28 @@ fun ChapterScreen(
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val view = LocalView.current
     DisposableEffect(fullscreen) {
+        com.vedalibrary.app.ui.util.ReadingFullscreen.active.value = fullscreen
         val c = WindowCompat.getInsetsController((view.context as android.app.Activity).window, view)
+        c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (fullscreen) c.hide(WindowInsetsCompat.Type.systemBars())
         else c.show(WindowInsetsCompat.Type.systemBars())
-        onDispose { c.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose {
+            com.vedalibrary.app.ui.util.ReadingFullscreen.active.value = false
+            c.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
     BackHandler(enabled = fullscreen) { fullscreen = false }
-    // Позиция при переключении прокрутка<->постранично
-    var pagedStart by remember { mutableStateOf(0) }
-    var currentPage by remember { mutableStateOf(0) }
+    // Позиция при переключении прокрутка<->постранично (старт из закладки)
+    var pagedStart by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else 0) }
+    var currentPage by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else 0) }
     var pendingListPos by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val density = LocalDensity.current
     val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     val pageHeightPx = remember(screenH, density) {
         with(density) { ((screenH - 120).dp).toPx().toInt().coerceAtLeast(1) }
     }
+    // Сохранение позиции при входе/выходе из фулскрина
+    var fsPos by remember { mutableStateOf(0 to 0) }
     val findFocus = remember { FocusRequester() }
     LaunchedEffect(findOpen) {
         if (findOpen) try { findFocus.requestFocus() } catch (_: Exception) { }
@@ -134,6 +148,16 @@ fun ChapterScreen(
     // отработать заново, иначе список остаётся наверху. Повторы с паузой — список может
     // ещё не подгрузиться из базы к моменту первого прохода
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val toggleFullscreen = {
+        if (!fullscreen) {
+            fsPos = if (paged) (currentPage to 0)
+            else (listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+            fullscreen = true
+        } else {
+            if (!paged) pendingListPos = fsPos
+            fullscreen = false
+        }
+    }
     LaunchedEffect(Unit) {
         val pending = vm.anchorPending
         val i = if (pending) vm.startIndex to vm.startOffset
@@ -271,10 +295,11 @@ fun ChapterScreen(
                             clipScope.launch { vm.settings.setPagedMode(false) }
                         }
                     }) {
-                        Text(
-                            if (paged) "📜" else "📑",
-                            fontSize = 22.sp,
-                            color = if (paged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        Icon(
+                            imageVector = if (paged) IconPagedBook else IconScrollList,
+                            contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
+                            modifier = Modifier.size(26.dp),
+                            tint = if (paged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -305,10 +330,22 @@ fun ChapterScreen(
             )
         }
     }) { pad ->
-        val lineSp = if (book?.id?.startsWith("epub-") == true) 0.9f else 1.35f
+        val lineSp = if (book?.id?.startsWith("epub-") == true || shownVerses.firstOrNull()?.row?.bookId?.startsWith("epub-") == true) 0.9f else 1.35f
         val contentMod = if (fullscreen) Modifier else Modifier.padding(pad)
         if (paged) {
-            PagedReader(
+            if (isProse) {
+                ProsePaged(
+                    modifier = contentMod,
+                    verses = shownVerses,
+                    fontSizeSp = fontL,
+                    align = listAlign,
+                    lineSpacing = lineSp,
+                    startPage = pagedStart,
+                    onPageChange = { currentPage = it; pagedStart = it },
+                    fullscreen = fullscreen,
+                    onToggleFullscreen = toggleFullscreen,
+                )
+            } else PagedReader(
                 modifier = contentMod,
                 verses = shownVerses,
                 isProse = isProse,
@@ -316,9 +353,10 @@ fun ChapterScreen(
                 align = listAlign,
                 lineSpacing = lineSp,
                 onVerse = onVerse,
-                onToggleFullscreen = { fullscreen = !fullscreen },
+                onToggleFullscreen = toggleFullscreen,
                 startPage = pagedStart,
-                onPageChange = { currentPage = it },
+                onPageChange = { currentPage = it; pagedStart = it },
+                fullscreen = fullscreen,
             )
         } else LazyColumn(
             contentMod.pointerInput(neighbors) {
@@ -378,7 +416,7 @@ fun ChapterScreen(
                     }
                 },
                 onCards = { vm.toCards(it) },
-                onToggleFullscreen = { fullscreen = !fullscreen }
+                onToggleFullscreen = toggleFullscreen
             )
         }
     }
@@ -406,19 +444,26 @@ private fun PagedReader(
     onToggleFullscreen: () -> Unit,
     startPage: Int,
     onPageChange: (Int) -> Unit,
+    fullscreen: Boolean,
 ) {
-    val measurer = rememberTextMeasurer()
-    val style = remember(fontSizeSp, lineSpacing) {
-        TextStyle(fontFamily = com.vedalibrary.app.ui.theme.ReadFont, fontSize = fontSizeSp.sp, lineHeight = fontSizeSp.sp * lineSpacing)
-    }
+    val density = LocalDensity.current
+    val ctx = LocalContext.current
+    val padH = with(density) { 8.dp.toPx() }.toInt()
+    val padV = with(density) { 16.dp.toPx() }.toInt()
+    val onVar = MaterialTheme.colorScheme.onSurfaceVariant
+    val textSizePx = with(density) { fontSizeSp.sp.toPx() }
     BoxWithConstraints(modifier) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
-        val pages = remember(verses, isProse, w, h, fontSizeSp, lineSpacing) {
+        val measureW = (w - 2 * padH).coerceAtLeast(1)
+        val oneLine = (textSizePx * lineSpacing * 1.2f).toInt().coerceAtLeast(1)
+        val measureH = (h - 2 * padV - oneLine).coerceAtLeast(1)
+        val pages = remember(verses, isProse, measureW, measureH, fontSizeSp, lineSpacing) {
             if (isProse) {
                 val text = verses.joinToString("\n") { it.full }
                 val id = verses.firstOrNull()?.row?.id ?: ""
-                splitPages(text, measurer, style, w, (h * 0.94f).toInt()).map { PageItem(null, it, id) }
+                com.vedalibrary.app.ui.components.staticPageChunks(ctx, text, measureW, measureH, textSizePx, lineSpacing)
+                    .map { PageItem(null, it, id) }
             } else {
                 verses.map { PageItem(it.ref, it.full, it.row.id) }
             }
@@ -437,7 +482,7 @@ private fun PagedReader(
                             onLongClick = {},
                             onDoubleClick = { onToggleFullscreen() }
                         )
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 16.dp)
                 ) {
                     if (!item.ref.isNullOrBlank()) {
                         Text(
@@ -446,13 +491,15 @@ private fun PagedReader(
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                         )
                     }
+                    // Рендер с оправкой и штатным интервалом; замер выше с запасом
                     JustifiedPreviewText(
                         item.text,
                         modifier = Modifier.fillMaxWidth(),
                         fontSizeSp = fontSizeSp,
                         align = align,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = onVar,
                         lineSpacing = lineSpacing,
+                        wrapHyphens = false,
                     )
                 }
             }
@@ -475,11 +522,201 @@ private fun PagedReader(
                         }
                     }
             )
-            Text(
+            if (!fullscreen) Text(
                 "${pagerState.currentPage + 1}/${pages.size}",
                 modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 4.dp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private data class ProsePage(val startLine: Int, val endLine: Int, val startChar: Int, val heightPx: Int)
+
+/** Проза в постраничном режиме: один JustifyTextView как единый источник
+ *  раскладки и рендера. Каждая страница — точный диапазон целых строк [startLine, endLine),
+ *  а вьюпорт отсекается ровно по высоте этих строк -> ноль обрезки и ноль потерь. */
+@Composable
+private fun ProsePaged(
+    modifier: Modifier,
+    verses: List<com.vedalibrary.app.ui.vm.VerseItem>,
+    fontSizeSp: Float,
+    align: TextAlign,
+    lineSpacing: Float,
+    startPage: Int,
+    onPageChange: (Int) -> Unit,
+    fullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+) {
+    val text = remember(verses) { verses.joinToString("\n") { it.full } }
+    if (text.isBlank()) return
+    val density = LocalDensity.current
+    val ctx = LocalContext.current
+    val onVar = MaterialTheme.colorScheme.onSurfaceVariant
+    val bgArgb = MaterialTheme.colorScheme.background.toArgb()
+    val onVarArgb = onVar.toArgb()
+    val topPadDp = 16.dp
+    val botPadDp = if (fullscreen) 16.dp else 22.dp
+    var page by rememberSaveable { mutableStateOf(startPage) }
+    var anchorChar by rememberSaveable { mutableStateOf(-1) }
+
+    val tv = remember {
+        com.vedalibrary.app.ui.components.newJustifyTextView(ctx).apply {
+            setTextIsSelectable(false)
+            setPadding(0, 0, 0, 0)
+            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
+        }
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val padH = with(density) { 8.dp.toPx() }.toInt()
+        val padTop = with(density) { topPadDp.toPx() }.toInt()
+        val padBot = with(density) { botPadDp.toPx() }.toInt()
+        val availW = (constraints.maxWidth - 2 * padH).coerceAtLeast(1)
+        val availH = (constraints.maxHeight - padTop - padBot).coerceAtLeast(1)
+
+        val pages = remember(text, availW, availH, fontSizeSp, align, lineSpacing, bgArgb, onVarArgb) {
+            val center = align == TextAlign.Center
+            val justify = align == TextAlign.Justify
+            tv.textSize = fontSizeSp
+            tv.setTextColor(onVarArgb)
+            tv.setLineSpacing(0f, lineSpacing)
+            com.vedalibrary.app.ui.theme.readTypeface(ctx, false)?.let { tv.typeface = it }
+                ?: tv.setTypeface(null, android.graphics.Typeface.NORMAL)
+            tv.gravity = if (center) android.view.Gravity.CENTER_HORIZONTAL else android.view.Gravity.START
+            tv.textAlignment = if (center) android.view.View.TEXT_ALIGNMENT_CENTER
+                else android.view.View.TEXT_ALIGNMENT_INHERIT
+            tv.justifyManual = justify && !center
+            tv.wrapHyphens = justify && !center
+            tv.eraseArgb = bgArgb
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                tv.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
+                tv.justificationMode = android.graphics.text.LineBreaker.JUSTIFICATION_MODE_NONE
+            }
+            tv.setText(android.text.SpannableString(text), android.widget.TextView.BufferType.SPANNABLE)
+            tv.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(availW, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED)
+            )
+            val l = tv.layout
+            if (l == null || l.lineCount == 0) {
+                listOf(ProsePage(0, 0, 0, availH))
+            } else {
+                val out = ArrayList<ProsePage>()
+                val n = l.lineCount
+                var line = 0
+                while (line < n) {
+                    val top = l.getLineTop(line)
+                    var end = line + 1
+                    while (end < n && l.getLineBottom(end) - top <= availH) {
+                        end++
+                    }
+                    val pageH = (l.getLineBottom(end - 1) - top).coerceAtLeast(1)
+                    out.add(ProsePage(line, end, l.getLineStart(line), pageH))
+                    line = end
+                }
+                out
+            }
+        }
+
+        // При пересчёте страниц (поворот, фулскрин, смена шрифта) удерживаем место по символу
+        LaunchedEffect(pages) {
+            if (anchorChar >= 0) {
+                val idx = pages.indexOfLast { it.startChar <= anchorChar }.coerceIn(0, pages.lastIndex)
+                page = idx
+            } else {
+                page = page.coerceIn(0, pages.lastIndex)
+                anchorChar = pages[page].startChar
+            }
+            onPageChange(page)
+        }
+
+        val safePage = page.coerceIn(0, pages.lastIndex)
+        val cur = pages[safePage]
+        val goTo: (Int) -> Unit = { target ->
+            val next = target.coerceIn(0, pages.lastIndex)
+            page = next
+            anchorChar = pages[next].startChar
+            onPageChange(next)
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .combinedClickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                    onDoubleClick = onToggleFullscreen
+                )
+                .pointerInput(pages.size, safePage) {
+                    var dx = 0f
+                    var dy = 0f
+                    detectDragGestures(
+                        onDragStart = { _ -> dx = 0f; dy = 0f },
+                        onDrag = { _, drag -> dx += drag.x; dy += drag.y },
+                        onDragEnd = {
+                            val threshold = 48.dp.toPx()
+                            if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+                                if (dx < -threshold) goTo(safePage + 1)
+                                else if (dx > threshold) goTo(safePage - 1)
+                            } else {
+                                if (dy < -threshold) goTo(safePage + 1)
+                                else if (dy > threshold) goTo(safePage - 1)
+                            }
+                        }
+                    )
+                }
+        ) {
+            val curHeightDp = with(density) { cur.heightPx.toDp() }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = 8.dp, end = 8.dp, top = topPadDp, bottom = botPadDp)
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(curHeightDp)
+                        .clipToBounds()
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { tv },
+                        update = { v ->
+                            val l = v.layout
+                            val topY = if (l != null && cur.startLine < l.lineCount) l.getLineTop(cur.startLine) else 0
+                            if (v.scrollY != topY) v.scrollTo(0, topY)
+                        }
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .align(androidx.compose.ui.Alignment.CenterStart)
+                    .width(64.dp)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) { goTo(safePage - 1) }
+            )
+            Box(
+                Modifier
+                    .align(androidx.compose.ui.Alignment.CenterEnd)
+                    .width(64.dp)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) { goTo(safePage + 1) }
+            )
+            if (!fullscreen) Text(
+                "${safePage + 1}/${pages.size}",
+                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 4.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = onVar,
             )
         }
     }
@@ -563,7 +800,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
             ) {
                 if (isLecture) {
                     // Лекции — одной строкой: «БРС1.20-22 Лекция №18. Стихи 20-22»
-                    val onVar = MaterialTheme.colorScheme.onSurfaceVariant
+    val onVar = MaterialTheme.colorScheme.onSurfaceVariant
                     val line = buildAnnotatedString {
                         if (lectureRef.isNotBlank()) {
                             withStyle(SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) {
@@ -631,4 +868,69 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
         }
         HorizontalDivider()
     }
+}
+
+private val IconPagedBook: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "PagedBook",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val stroke = SolidColor(androidx.compose.ui.graphics.Color.Black)
+        path(
+            stroke = stroke,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round
+        ) {
+            // Левая и правая страницы раскрытой книги + корешок
+            moveTo(12f, 6f)
+            curveTo(10f, 4.5f, 6.5f, 4f, 3f, 4.5f)
+            lineTo(3f, 18.5f)
+            curveTo(6.5f, 18f, 10f, 18.5f, 12f, 20f)
+            moveTo(12f, 6f)
+            curveTo(14f, 4.5f, 17.5f, 4f, 21f, 4.5f)
+            lineTo(21f, 18.5f)
+            curveTo(17.5f, 18f, 14f, 18.5f, 12f, 20f)
+            moveTo(12f, 6f)
+            lineTo(12f, 20f)
+            // Строки текста на страницах
+            moveTo(5.5f, 9f); lineTo(9.5f, 9f)
+            moveTo(5.5f, 12f); lineTo(9.5f, 12f)
+            moveTo(5.5f, 15f); lineTo(9.5f, 15f)
+            moveTo(14.5f, 9f); lineTo(18.5f, 9f)
+            moveTo(14.5f, 12f); lineTo(18.5f, 12f)
+            moveTo(14.5f, 15f); lineTo(18.5f, 15f)
+        }
+    }.build()
+}
+
+private val IconScrollList: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "ScrollList",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val stroke = SolidColor(androidx.compose.ui.graphics.Color.Black)
+        path(
+            stroke = stroke,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round
+        ) {
+            // Строки непрерывной ленты
+            moveTo(4f, 6f); lineTo(13f, 6f)
+            moveTo(4f, 10f); lineTo(13f, 10f)
+            moveTo(4f, 14f); lineTo(13f, 14f)
+            moveTo(4f, 18f); lineTo(11f, 18f)
+            // Двойная вертикальная стрелка прокрутки
+            moveTo(18f, 5.5f); lineTo(18f, 18.5f)
+            moveTo(15.5f, 8f); lineTo(18f, 5.5f); lineTo(20.5f, 8f)
+            moveTo(15.5f, 16f); lineTo(18f, 18.5f); lineTo(20.5f, 16f)
+        }
+    }.build()
 }
