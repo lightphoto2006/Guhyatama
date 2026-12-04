@@ -745,68 +745,104 @@ RE_BBH_PART2 = re.compile(
     r"(?:втор\w*\s+част|вторая\s+часть|часть\s*2\b|2\s*часть)", re.I)
 RE_BBH_PART1 = re.compile(
     r"(?:перв\w*\s+част|первая\s+часть|часть\s*1\b|1\s*часть)", re.I)
-RE_BBH_CH = re.compile(r"глава\s*(\d+)\s*[_:.\-–—)]?\s*(.*)", re.I | re.U)
+RE_BBH_CH = re.compile(r"глава\s*(\d+)", re.I | re.U)
+#: Стихи: «текст 5», «тексты 10–11», «Введение текст 1».
+RE_BBH_TXTS = re.compile(
+    r"(?:введени\w*\s+)?текст[а-я]*\s*(\d+)\s*(?:[-–—]\s*(\d+))?", re.I | re.U)
+RE_BBH_TXTS_FROM = re.compile(r"с\s+текста\s*(\d+)", re.I | re.U)
+#: Явное название главы: «глава 1_ Мудрецы в Праяге…».
+RE_BBH_CH_TITLE = re.compile(r"глава\s*\d+\s*_\s*(.+)", re.I | re.U)
 
 
 def parse_bbh_filename(stem):
-    """Имя файла ББ -> dict(num, part, ch, ch_title, name). part/ch могут быть None."""
+    """Имя файла ББ -> dict(num, part, ch, txts, ch_title, name).
+
+    part/ch/txts могут быть None/"" (наследуются в assign_bbh_structure).
+    ch_title — только явное «глава N_ Название»; name — тема лекции (с диапазоном
+    стихов, если он есть: «тексты 13–17 — Беседа…»).
+    """
     s = stem.strip()
     m = RE_BBH_PREFIX.match(s)
     num = m.group(1) if m else leading_num(s)
     rest = m.group(2) if m else s
     part = 2 if RE_BBH_PART2.search(rest) else (1 if RE_BBH_PART1.search(rest) else None)
-    ch, ch_title = None, ""
-    cm = RE_BBH_CH.search(rest)
+    base = RE_BBH_WORK.sub("", rest).strip()
+    # скобочная часть (может быть не закрыта)
+    paren = ""
+    if base.startswith("("):
+        close = base.find(")")
+        paren = base[1:close] if close >= 0 else base[1:]
+    # глава и стихи — из скобок
+    ch = None
+    cm = RE_BBH_CH.search(paren)
     if cm:
         ch = str(int(cm.group(1)))
-        ch_title = cm.group(2).strip(" \t_—–-–:.)")
-    base = RE_BBH_WORK.sub("", rest).strip()
+    txts = ""
+    tm = RE_BBH_TXTS_FROM.search(paren)
+    if tm:
+        txts = tm.group(1)
+    else:
+        tm = RE_BBH_TXTS.search(paren)
+        if tm:
+            txts = tm.group(1) if not tm.group(2) else "%s-%s" % (tm.group(1), tm.group(2))
+    # явное название главы
+    ch_title = ""
+    ex = RE_BBH_CH_TITLE.search(paren)
+    if ex:
+        ch_title = ex.group(1)
 
     def repl(mm):
         inner = mm.group(1)
         low = inner.lower()
-        if any(w in low for w in ("глава", "часть", "текст")):
-            for sep in ("_", "—", "–", "-"):
-                if sep in inner:
-                    tail = inner.split(sep, 1)[1].strip()
-                    if tail:
-                        return tail
+        # «глава N_ Название» / «с текста N_ Название» — хвост после «_»
+        if "_" in inner:
+            tail = inner.split("_", 1)[1].strip()
+            if tail:
+                return tail
+        # служебные скобки (глава/часть/введение/с текста) — выкидываем
+        if ("глава" in low or "част" in low or "введени" in low
+                or re.search(r"с\s+текста", low)):
             return ""
-        return inner
+        # «текст N» / «тексты N–M» — диапазон стихов, оставляем (тире → дефис)
+        return re.sub(r"\s*[–—]\s*", "-", inner).strip()
 
     name = re.sub(r"\(([^)]*)\)", repl, base).strip(" \t-–—.")
     if not name:
         name = base.strip(" \t-–—.")
         if name.startswith("(") and name.endswith(")"):
             name = name[1:-1].strip()
-    if ch and not ch_title:
-        ch_title = name
-    # случайная лишняя «)» в имени файла
-    if name.count(")") > name.count("("):
-        name = name.rstrip(")").strip()
-    return {"num": num, "part": part, "ch": ch, "ch_title": ch_title, "name": name}
+
+    def norm(x):
+        x = re.sub(r"\s*_\s*", " — ", x)
+        x = re.sub(r"\s+", " ", x).strip(" \t-–—.")
+        if x.count(")") > x.count("("):
+            x = x.rstrip(")").strip()
+        elif x.startswith("(") and x.count("(") > x.count(")"):
+            x = x[1:].strip()
+        return x
+
+    return {"num": num, "part": part, "ch": ch, "txts": txts,
+            "ch_title": norm(ch_title), "name": norm(name)}
 
 
 def assign_bbh_structure(lectures):
     """Часть → глава → лекции для ББ. Номер лекции непрерывный; глава без явного
     маркера наследуется от предыдущей; смена части сбрасывает главу на 1.
-    Заполняет song/ch/ch_title/unparsed/catnum. Возвращает число лекций."""
+    Заполняет song/ch/catnum; txts и ch_title сохраняются из parse_bbh_filename.
+    Возвращает число лекций."""
     ordered = sorted(
         lectures,
         key=lambda l: (int(l["num"]) if str(l.get("num") or "").isdigit() else 9999,
                        os.path.basename(l["src"])))
-    cur_part, cur_ch, cur_title = 1, 1, ""
+    cur_part, cur_ch = 1, 1
     for l in ordered:
         part, ch = l.get("bbh_part"), l.get("bbh_ch")
         if part is not None and part != cur_part:
-            cur_part, cur_ch, cur_title = part, 1, ""
+            cur_part, cur_ch = part, 1
         if ch is not None:
             cur_ch = ch
-            cur_title = (l.get("ch_title") or "").strip() or cur_title
         l["song"], l["ch"] = str(cur_part), str(cur_ch)
-        l["txts"] = ""
         l["unparsed"] = False
-        l["ch_title"] = cur_title
         l["catnum"] = int(l["num"]) if str(l.get("num") or "").isdigit() else 0
     return len(ordered)
 
@@ -950,6 +986,21 @@ def build_display(num, txts, name, intro=False):
     return head
 
 
+def make_title(num, txts, name, intro, book_type):
+    """Заголовок лекции для списка/превью.
+
+    ББ: «Лекция №N — <тема>». Стих уже в подписи refLight («ББ1.13-17»), поэтому
+    префикс «текст N — » / «тексты N-M — » из темы убираем (иначе дубль), а
+    «по стихам» не добавляем (приложение превратило бы его в «. Стихи …»).
+    Прочие типы — как build_display (с «по стихам»).
+    """
+    if book_type == "BBH":
+        topic = re.sub(
+            r"^(?:тексты?\s+\d+(?:\s*-\s*\d+)?)\s*[—–-]\s*", "", name).strip()
+        return build_display(num, "", topic or name, intro)
+    return build_display(num, txts, name, intro)
+
+
 def parse_single_lecture(path, book_type):
     """Один файл = одна лекция. Возвращает dict(song, ch, txts, name, title, ref, paras, catnum)."""
     base = os.path.basename(path)
@@ -968,9 +1019,9 @@ def parse_single_lecture(path, book_type):
     if intro:
         song, ch, txts, name, num = "0", "0", "", "", "000"
     elif info is None and book_type == "BBH":
-        # Часть/главу и название берём из имени; song/ch назначит assign_bbh_structure.
+        # Часть/главу/стихи и название берём из имени; song/ch назначит assign_bbh_structure.
         meta = parse_bbh_filename(stem)
-        song, ch, txts = "", "", ""
+        song, ch, txts = "", "", meta["txts"]
         num, name = meta["num"] or "", meta["name"]
         bbh_part, bbh_ch, ch_title = meta["part"], meta["ch"], meta["ch_title"]
     elif info is None:
@@ -1001,7 +1052,9 @@ def parse_single_lecture(path, book_type):
     else:
         song, ch, txts = info["song"], info["ch"], info["txts"]
         name, num = info["title"], info["num"]
-    title = build_display(num, txts, name, intro) or stem
+    # ББ: preview = «Лекция №N — <тема>» (стих уже в refLight «ББ1.13-17»);
+    # «по стихам» не добавляем — иначе приложение делает «. Стихи …».
+    title = make_title(num, txts, name, intro, book_type) or stem
     # имя уже с готовой шапкой «Лекция №..» (ручная правка файла) — не оборачиваем второй раз
     if name and re.match(r"(?i)^\s*лекция\s*№", name):
         title = name.strip().replace(" - ", " — ")
@@ -1131,7 +1184,7 @@ def build_lectures_book(spec_path, out_path, force=False):
                 l["title"] = nm.replace(" - ", " — ")
             else:
                 l["name"] = nm
-                l["title"] = build_display(l["num"], l["txts"], l["name"], l["intro"]) or l["title"]
+                l["title"] = make_title(l["num"], l["txts"], l["name"], l["intro"], book_type) or l["title"]
     if not lectures:
         return "Ни одна лекция не разобрана:\n" + "\n".join(
             "%s: %s" % (os.path.basename(p), e) for p, e in errors)
@@ -1175,12 +1228,19 @@ def build_lectures_book(spec_path, out_path, force=False):
                                          (int(k[1]) if k[1].isdigit() else 999)))
         ch_id = {}
         nch = 0
-        # своё название главы (ББ: из первой лекции главы)
+        # своё название главы (ББ): явное «глава N_ Название» важнее темы первой лекции
         ch_titles = {}
+        ch_fallback = {}
         for l in lectures:
+            key = (l["song"], l["ch"])
             t = (l.get("ch_title") or "").strip()
-            if t and (l["song"], l["ch"]) not in ch_titles:
-                ch_titles[(l["song"], l["ch"])] = t
+            if t and key not in ch_titles:
+                ch_titles[key] = t
+            n = (l.get("name") or "").strip()
+            if n and key not in ch_fallback:
+                ch_fallback[key] = n
+        for key, n in ch_fallback.items():
+            ch_titles.setdefault(key, n)
         for (s, c) in ch_pairs:
             nch += 1
             try:
