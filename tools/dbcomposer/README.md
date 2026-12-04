@@ -196,8 +196,10 @@ py recompose.py spec        :: показать пример спеки
     `Guhyatama` — приложение читает его оттуда (ассеты GitHub без устаревшего кэша CDN).
     Отдельная кнопка «📤 Обновить catalog.json в релизе (catalog)» делает только этот шаг.
      Техрелиз `catalog` помечается prerelease и не перебивает «latest» (им остаётся последний мажорный релиз).
-- Токен: `git credential fill` (GCM) → фолбэк `githubFilesToken` из local.properties.
-  Только чтение работает на любом из них; СОЗДАНИЕ релизов — только первый.
+- Токен (по приоритету): `git credential fill` (GCM OAuth `gho_…`, repo-scope) →
+  write-токен `C:\Users\light\.secrets\Github toked for releases.txt` (fine-grained PAT,
+  `Contents: Read and write`) → фолбэк `githubFilesToken` из local.properties (read-only,
+  вшивается в APK). СОЗДАНИЕ релизов работает на первых двух; `githubFilesToken` — только чтение.
 - В body релиза уходят notes из шага 3 и sha256 файл(а).
 - Работает по СОХРАНЁННОМУ versions.json — сначала «Сохранить в versions.json» (шаг 3).
 - E2E-проверка прав без мусора в репо: `py gh_release.py probe [repo]`

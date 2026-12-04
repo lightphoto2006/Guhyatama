@@ -33,6 +33,7 @@ if LECTURES_DIR not in sys.path:
 import lectures_build
 
 import dbcommon
+import gh_release
 import publish_engine
 
 CFG_PATH = os.path.join(HERE, "lectures_gui.json")
@@ -546,15 +547,7 @@ class LecturesTab(ttk.Frame):
         t = (load_cfg().get("github_token") or "").strip()
         if t:
             return t
-        lp = os.path.join(os.path.dirname(os.path.dirname(HERE)), "local.properties")
-        try:
-            with open(lp, encoding="utf-8") as f:
-                for line in f:
-                    if line.strip().startswith("githubFilesToken="):
-                        return line.split("=", 1)[1].strip()
-        except OSError:
-            pass
-        return ""
+        return gh_release.get_token() or ""
 
     def publish_dialog(self):
         if self.building:
@@ -581,7 +574,9 @@ class LecturesTab(ttk.Frame):
         if not token:
             messagebox.showerror(
                 "Публикация",
-                "Нет токена GitHub.\nДобавь githubFilesToken в local.properties.")
+                "Нет write-токена GitHub.\n"
+                "Проверь git credential или файл\n"
+                r"C:\Users\light\.secrets\Github toked for releases.txt")
             return
         self.say("Публикация %s: сборка и выкладка…" % key)
         threading.Thread(target=self._publish_bg, args=(key, notes, token),

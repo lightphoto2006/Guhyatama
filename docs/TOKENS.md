@@ -71,13 +71,23 @@ try {
 
 ## 2. Токен для публикации релизов (только у владельца)
 
-Публикация релизов (`tools/dbcomposer/gh_release.py`) берёт токен из
-`git credential fill` — это GCM OAuth-токен из Credential Manager, у него есть `repo`.
-Он **не** вшивается в приложение и хранится только в системном хранилище Windows.
+Публикация релизов (`tools/dbcomposer/gh_release.py`) берёт токен по приоритету:
+
+1. `git credential fill` — GCM OAuth-токен (`gho_…`) из Credential Manager, у него есть `repo`.
+2. **write-токен** `C:\Users\light\.secrets\Github toked for releases.txt` — fine-grained PAT
+   с `Contents: Read and write` на `Guhyatama-files` (именно он создаёт релизы, если GCM
+   вернул read-only токен).
+3. Фолбэк `githubFilesToken` из `local.properties` — **read-only** (вшивается в APK),
+   для создания релизов НЕ годится (403 `Resource not accessible by personal access token`).
+
+Токен **не** вшивается в приложение и хранится только в `.secrets`/Credential Manager.
+Эти ключи нельзя класть в `local.properties`: они попадут в APK.
+
+Проверить write-права без мусора в репо: `py tools\dbcomposer\gh_release.py probe`
+(создаёт пустой черновик-релиз и тут же удаляет).
 
 Резервный вариант — admin fine-grained PAT из `C:\Users\light\.secrets\github_pat.txt`
-(и `github_pat_catalog.txt` для `Guhyatama`). Эти ключи нельзя класть в `local.properties`:
-они попадут в APK.
+(и `github_pat_catalog.txt` для `Guhyatama`).
 
 ## 3. Прочие ключи
 

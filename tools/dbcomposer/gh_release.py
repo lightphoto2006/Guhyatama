@@ -2,8 +2,13 @@
 # -*- coding: utf-8 -*-
 """gh_release — публикация релизов/ассетов на GitHub для dbcomposer (GUI и CLI).
 
-Только стандартная библиотека. Токен берётся из ROOT/local.properties
-(githubFilesToken — fine-grained PAT с правами на Guhyatama и Guhyatama-files).
+Только стандартная библиотека. Токен для записи берётся (по приоритету):
+  1) git credential fill (Credential Manager, GCM OAuth gho_…) — токен с repo-scope,
+     им же работают git push и релизы приложения;
+  2) write-токен из C:\\Users\\light\\.secrets\\Github toked for releases.txt
+     (fine-grained PAT с Contents: Read and write на Guhyatama-files);
+  3) фолбэк: githubFilesToken из ROOT/local.properties — read-only (вшивается в
+     APK), для создания релизов НЕ годится (403), только для чтения.
 
 CLI:
   py gh_release.py list                     # релизы Guhyatama-files
@@ -25,6 +30,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 FILES_REPO = "lightphoto2006/Guhyatama-files"
 APP_REPO = "lightphoto2006/Guhyatama"
 
+#: Write-токен (fine-grained PAT, Contents: Read and write) вне репозитория.
+WRITE_TOKEN_FILE = r"C:\Users\light\.secrets\Github toked for releases.txt"
+
 
 _token_cache = None
 
@@ -35,8 +43,9 @@ def get_token():
     Кэшируется в памяти процесса: повторные вызовы не запускают git.
     1) git credential fill (Credential Manager, GCM OAuth gho_…) — токен с repo-scope,
        им же работают git push и релизы приложения;
-    2) фолбэк: githubFilesToken из ROOT/local.properties (может быть read-only
-       для файлов-репо — тогда создание релиза вернёт 403 с понятным текстом).
+    2) write-токен из WRITE_TOKEN_FILE (fine-grained PAT, Contents: Read and write);
+    3) фолбэк: githubFilesToken из ROOT/local.properties (read-only, вшивается в APK —
+       для создания релизов вернёт 403 с понятным текстом).
     """
     global _token_cache
     if _token_cache:
@@ -54,6 +63,15 @@ def get_token():
                     return v
     except Exception:
         pass
+    if os.path.exists(WRITE_TOKEN_FILE):
+        try:
+            with open(WRITE_TOKEN_FILE, encoding="utf-8") as f:
+                v = f.read().strip()
+            if v:
+                _token_cache = v
+                return v
+        except OSError:
+            pass
     p = os.path.join(ROOT, "local.properties")
     if not os.path.exists(p):
         return None
