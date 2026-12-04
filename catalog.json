@@ -1,13 +1,13 @@
 {
   "catalogVersion": 1,
   "apk": {
-    "versionCode": 117,
-    "versionName": "1.3.69",
-    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.69/Guhyatama-1.3.69.apk",
-    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.69.apk",
-    "notes": "Двойной тап для фулскрина в режиме скролла (без выделения слова), выделение фрагментов и меню заметок в постраничном/фулскрин-режиме.",
-    "size": 6223036,
-    "sha256": "41f7a266dfdabdaa61ab04d6a0517a41855000ea680d2a84f0c3adda9f7065e8"
+    "versionCode": 78,
+    "versionName": "1.3.30",
+    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.30/Guhyatama-1.3.30.apk",
+    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.30.apk",
+    "notes": "Что нового:\n- Добавлен тип книг BBH (Брихад-Бхагаватамрита): лекции Шьямакунды прабху с разбивкой на части → главы → лекции.\n- Лекции BBH: до 120k символов, ссылки «ББ», раздел 0, язык рус.\n- Жирный/курсив из Word сохраняется в тексте лекций.",
+    "size": 6157496,
+    "sha256": "9f34831003218b8837ce0d3a997c9c54073685a909b4fbbdf3c3349ef3ee269b"
   },
   "books": [
     {
@@ -166,13 +166,13 @@
     {
       "key": "Syamakunda_BBH",
       "title": "Брихад-Бхагаватамрита. Лекции",
-      "version": 3,
-      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833424600",
-      "notes": "Исправлены нумерации лекций, добавлены новые лекции",
+      "version": 4,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833512640",
+      "notes": "Исправлени ошибок наименований глав",
       "lang": "rus",
       "auth": "github",
-      "size": 3014656,
-      "sha256": "d7cf4e3f0a917de75ded6ab96f7dc3eedf30923af1ee6762f4114264cfd94782",
+      "size": 3006464,
+      "sha256": "29aeba86819d46ff2f3294aac94b08810f82009667717752dcb9ce68c0598fa7",
       "fp": [
         {
           "t": "bbh",
