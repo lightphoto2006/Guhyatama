@@ -166,13 +166,17 @@
     {
       "key": "Syamakunda_BBH",
       "title": "Брихад-Бхагаватамрита. Лекции",
-      "version": 4,
-      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833512640",
-      "notes": "Исправлени ошибок наименований глав",
+      "version": 5,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833559499",
+      "notes": "",
       "lang": "rus",
       "auth": "github",
-      "size": 3006464,
-      "sha256": "29aeba86819d46ff2f3294aac94b08810f82009667717752dcb9ce68c0598fa7",
+      "deltaFrom": 4,
+      "deltaUrl": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833559674",
+      "deltaSize": 1392640,
+      "deltaSha": "da39747a301bef22f7b5421e88011a844fe19bbf1c2b2e67c7e36afc4bb0a5d6",
+      "size": 2998272,
+      "sha256": "64df91fb53769bad77ae8b5ff98cd19ba915230ef19ceffb44109ecde235f513",
       "fp": [
         {
           "t": "bbh",
