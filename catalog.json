@@ -1,13 +1,13 @@
 {
   "catalogVersion": 1,
   "apk": {
-    "versionCode": 116,
-    "versionName": "1.3.68",
-    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.68/Guhyatama-1.3.68.apk",
-    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.68.apk",
-    "notes": "Персистентная позиция чтения (переживает выгрузку процесса), постраничный и фулскрин-режим для стихов и лекций, переносы с ровной оправкой, свайп между текстами без выхода из фулскрина.",
-    "size": 6206648,
-    "sha256": "45fac9e1b601f73dba83b9e826eb3f34c6e1d9c85466d720255f8051313cabed"
+    "versionCode": 78,
+    "versionName": "1.3.30",
+    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.30/Guhyatama-1.3.30.apk",
+    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.30.apk",
+    "notes": "Что нового:\n- Добавлен тип книг BBH (Брихад-Бхагаватамрита): лекции Шьямакунды прабху с разбивкой на части → главы → лекции.\n- Лекции BBH: до 120k символов, ссылки «ББ», раздел 0, язык рус.\n- Жирный/курсив из Word сохраняется в тексте лекций.",
+    "size": 6157496,
+    "sha256": "9f34831003218b8837ce0d3a997c9c54073685a909b4fbbdf3c3349ef3ee269b"
   },
   "books": [
     {
@@ -166,19 +166,19 @@
     {
       "key": "Syamakunda_BBH",
       "title": "Брихад-Бхагаватамрита. Лекции",
-      "version": 2,
-      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/809382846",
-      "notes": "Обложка + лекции Шьямакунды прабху по «Брихад-бхагаватамрите»: 2 части, 3 главы, 14 лекций.",
+      "version": 3,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833424600",
+      "notes": "Исправлены нумерации лекций, добавлены новые лекции",
       "lang": "rus",
       "auth": "github",
-      "size": 901120,
-      "sha256": "6bf2cf88b3fb379321810de88bbd6662bb109f44062a45ffc021066fa4532147",
+      "size": 3014656,
+      "sha256": "d7cf4e3f0a917de75ded6ab96f7dc3eedf30923af1ee6762f4114264cfd94782",
       "fp": [
         {
           "t": "bbh",
           "g": 1,
-          "v": 14,
-          "vg": 14
+          "v": 43,
+          "vg": 43
         }
       ]
     }
