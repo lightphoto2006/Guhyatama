@@ -67,15 +67,15 @@
     "Syamakunda_BBH": {
       "title": "Брихад-Бхагаватамрита. Лекции",
       "lang": "rus",
-      "file": "F:\\AI\\Development\\Guhyatama\\DB\\Syamakunda_BBH_v5.db",
-      "version": 5,
-      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833559499",
+      "file": "F:\\AI\\Development\\Guhyatama\\DB\\Syamakunda_BBH_v6.db",
+      "version": 6,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833586537",
       "notes": "",
       "auth": "github",
       "delta": {
-        "from": 4,
+        "from": 5,
         "file": "C:\\Users\\light\\AppData\\Local\\Temp\\Syamakunda_BBH_delta.db",
-        "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833559674"
+        "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833586970"
       }
     }
   },
