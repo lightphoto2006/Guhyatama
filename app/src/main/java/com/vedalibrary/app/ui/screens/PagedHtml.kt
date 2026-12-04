@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
 import com.vedalibrary.app.ui.components.GbHtml
 import com.vedalibrary.app.ui.components.JustifyTextView
+import com.vedalibrary.app.ui.components.enableNoteSelection
 import com.vedalibrary.app.ui.components.newJustifyTextView
 import com.vedalibrary.app.ui.theme.readTypeface
 import kotlinx.coroutines.launch
@@ -87,6 +88,8 @@ internal fun PagedHtml(
     onToggleFullscreen: () -> Unit,
     onPrevVerse: () -> Unit = {},
     onNextVerse: () -> Unit = {},
+    onSaveNote: ((String) -> Unit)? = null,
+    onAsk: ((String) -> Unit)? = null,
     headerContent: (@Composable () -> Unit)? = null,
 ) {
     if (sections.isEmpty()) return
@@ -149,6 +152,8 @@ internal fun PagedHtml(
         val latestPrev by rememberUpdatedState(onPrevVerse)
         val latestNext by rememberUpdatedState(onNextVerse)
         val latestToggleFs by rememberUpdatedState(onToggleFullscreen)
+        val noteCb = rememberUpdatedState(onSaveNote)
+        val askCb = rememberUpdatedState(onAsk)
 
         Box(
             Modifier
@@ -172,6 +177,9 @@ internal fun PagedHtml(
                 Column(
                     Modifier
                         .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onDoubleTap = { latestToggleFs() })
+                        }
                         .padding(start = 8.dp, end = 8.dp, top = topPad, bottom = botPad)
                 ) {
                     if (p == 0 && headerContent != null) {
@@ -189,24 +197,18 @@ internal fun PagedHtml(
                         AndroidView(
                             modifier = Modifier.fillMaxWidth(),
                             factory = { c ->
-                                newJustifyTextView(c).apply { setTextIsSelectable(false) }
+                                newJustifyTextView(c).apply {
+                                    enableNoteSelection(noteCb, askCb)
+                                }
                             },
-                            update = { tv -> bindBlock(tv, block, onVarArgb, bgArgb, lineSpacing) }
+                            update = { tv ->
+                                tv.onDoubleTap = { latestToggleFs() }
+                                bindBlock(tv, block, onVarArgb, bgArgb, lineSpacing)
+                            }
                         )
                     }
                 }
             }
-            // Центральная область: двойной тап -> фулскрин (поверх AndroidView, не мешает краям)
-            Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .fillMaxHeight()
-                    .fillMaxWidth()
-                    .padding(horizontal = 64.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onDoubleTap = { latestToggleFs() })
-                    }
-            )
             // Тап-зоны по краям: листание без свайпа + переход на соседний стих на краях
             Box(
                 Modifier
@@ -280,7 +282,10 @@ private fun bindBlock(
         tv.breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE
         tv.justificationMode = android.graphics.text.LineBreaker.JUSTIFICATION_MODE_NONE
     }
-    tv.text = block.text
+    if (tv.getTag() !== block.text) {
+        tv.setTag(block.text)
+        tv.text = block.text
+    }
 }
 
 private fun buildHtmlPages(

@@ -328,7 +328,8 @@ fun HtmlText(
     onAsk: ((String) -> Unit)? = null,
     highlight: String = "",
     onVerseRef: ((code: String, song: String, ch: String, txt: String, lang: String?) -> Unit)? = null,
-    refSong: String? = null, refCh: String? = null, refWork: String? = null
+    refSong: String? = null, refCh: String? = null, refWork: String? = null,
+    onDoubleTap: (() -> Unit)? = null
 ) {
     val color = MaterialTheme.colorScheme.onSurface
     val linkColor = MaterialTheme.colorScheme.primary
@@ -372,6 +373,7 @@ fun HtmlText(
     // Свой MovementMethod: системный LinkMovementMethod проигрывает борьбу за тап
     // selectable-тексту (ссылка срабатывает через раз) — этот бьёт точно по спану
     val linkMovement = remember { VerseLinkMovementMethod() }
+    val doubleTapCb = rememberUpdatedState(onDoubleTap)
     // Колбэк выделения ставится ОДИН раз в factory: пересоздание при рекомпозиции
     // роняет активное выделение. Свежесть обработчиков — через State-держатели
     val hasRefs = onVerseRef != null
@@ -388,6 +390,7 @@ fun HtmlText(
             }
         },
         update = { tv ->
+            tv.onDoubleTap = { doubleTapCb.value?.invoke() }
             // ВАЖНО: текст ставим только когда содержимое реально изменилось,
             // иначе слетает активное выделение при скролле/рекомпозиции.
             if (tv.getTag() !== rendered) {
@@ -535,6 +538,21 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
     var eraseArgb: Int = android.graphics.Color.BLACK
     internal var prewrappedSoftBreaks: Set<Int>? = null
     internal var justifyLastLine: Boolean = false
+    var onDoubleTap: (() -> Unit)? = null
+    private var blockNextUp = false
+    private val doubleTapDetector = android.view.GestureDetector(
+        ctx,
+        object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                val cb = onDoubleTap ?: return false
+                blockNextUp = true
+                (text as? android.text.Spannable)?.let { android.text.Selection.removeSelection(it) }
+                clearFocus()
+                cb()
+                return true
+            }
+        }
+    )
 
     internal fun currentSoftBreaks(): Set<Int> = softWrapNewlines?.toSet() ?: emptySet()
 
@@ -819,6 +837,16 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
     }
 
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (onDoubleTap != null) {
+            if (doubleTapDetector.onTouchEvent(event)) return true
+            if (blockNextUp) {
+                val act = event.actionMasked
+                if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                    blockNextUp = false
+                    return true
+                }
+            }
+        }
         val t = try { transformForJustify(event) } catch (_: Exception) { null }
         if (t == null) return super.onTouchEvent(event)
         return try { super.onTouchEvent(t) } finally { t.recycle() }
@@ -1352,6 +1380,16 @@ private class VerseLinkMovementMethod : android.text.method.LinkMovementMethod()
 /** Порядок меню выделения: В заметку -> Вопрос -> Скопировать -> …системные… -> Перевести.
  *  Прошивка игнорирует order системных пунктов, поэтому системный Translate прячем
  *  (узнаём по подписи) и кладём свой последним — с ручным вызовом переводчика. */
+internal fun JustifyTextView.enableNoteSelection(
+    onNote: androidx.compose.runtime.State<((String) -> Unit)?>,
+    onAsk: androidx.compose.runtime.State<((String) -> Unit)?>
+) {
+    setTextIsSelectable(true)
+    customSelectionActionModeCallback =
+        if (onNote.value == null && onAsk.value == null) null
+        else NoteActionMode(this, onNote, onAsk)
+}
+
 private class NoteActionMode(
     val tv: TextView,
     val onNote: androidx.compose.runtime.State<((String) -> Unit)?>,

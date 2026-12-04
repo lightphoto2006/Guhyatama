@@ -651,6 +651,8 @@ fun VerseDetailScreen(
                 onToggleFullscreen = { fullscreen = !fullscreen },
                 onPrevVerse = { go(prevId) },
                 onNextVerse = { go(nextId) },
+                onSaveNote = { vm.addNote(verse!!.id, it) },
+                onAsk = ::askIt,
                 headerContent = if (lecRefPaged != null && verse != null) {
                     {
                         val isLecture = lectureBook
@@ -697,7 +699,7 @@ fun VerseDetailScreen(
             state = listState
         ) {
             if (san && !verse.sanskrit.isNullOrBlank()) item(key = "sanskrit") {
-                HtmlText(verse.sanskrit!!, Modifier.fillMaxWidth().padding(vertical = 12.dp), center = true, fontSizeSp = font + 2, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive)
+                HtmlText(verse.sanskrit!!, Modifier.fillMaxWidth().padding(vertical = 12.dp), center = true, fontSizeSp = font + 2, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onDoubleTap = { fullscreen = !fullscreen })
             }
             if (audioSrc != null) item(key = "audio") {
                 Row(
@@ -748,7 +750,7 @@ fun VerseDetailScreen(
                 val translitHtml = remember(verse.id, book?.language) {
                     if (book?.language == "rus") GbHtml.cyrillicTranslit(verse.text) else verse.text
                 }
-                HtmlText(translitHtml, Modifier.fillMaxWidth().padding(vertical = 8.dp), center = true, fontSizeSp = font, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive)
+                HtmlText(translitHtml, Modifier.fillMaxWidth().padding(vertical = 8.dp), center = true, fontSizeSp = font, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onDoubleTap = { fullscreen = !fullscreen })
             }
             if (syn && !verse.synonyms.isNullOrBlank()) item(key = "synonyms") {
                 // Привязка лекции («ЧЧ 1.4.73-82») — кнопка перехода к первому стиху,
@@ -801,7 +803,7 @@ fun VerseDetailScreen(
                 }
                 val proseBody = remember(book?.id) { VerseShare.isProseBook(book?.id) }
                 HtmlText(translationHtml, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = if (land) 0.dp else 2.dp), center = centerBlock && !proseBody, justify = justifyBlock, fontSizeSp = font, bold = !lectureBook && !proseBody, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onVerseRef = ::openRef,
-                    refSong = lecCtx?.first, refCh = lecCtx?.second, refWork = lecCtx?.third)
+                    refSong = lecCtx?.first, refCh = lecCtx?.second, refWork = lecCtx?.third, onDoubleTap = { fullscreen = !fullscreen })
             }
             if (pur && !verse.purport.isNullOrBlank()) item(key = "purport") {
                 val purportHtml = remember(verse.id, book?.language, lectureBook) {
@@ -811,7 +813,7 @@ fun VerseDetailScreen(
                 }
                 val proseBody = remember(book?.id) { VerseShare.isProseBook(book?.id) }
                 HtmlText(purportHtml, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = if (land) 0.dp else 2.dp), center = centerBlock && !proseBody, justify = justifyBlock, fontSizeSp = font, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onVerseRef = ::openRef,
-                    refSong = lecCtx?.first, refCh = lecCtx?.second, refWork = lecCtx?.third)
+                    refSong = lecCtx?.first, refCh = lecCtx?.second, refWork = lecCtx?.third, onDoubleTap = { fullscreen = !fullscreen })
             }
             item(key = "related") { RelatedSections(vm, onNavigate) }
             item(key = "similar") { SimilarSection(vm, verse, onNavigate, font) }
