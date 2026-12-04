@@ -98,9 +98,24 @@ fun ChapterScreen(
         }
     }
     BackHandler(enabled = fullscreen) { fullscreen = false }
+    val pagedOpt by vm.settings.pagedMode.collectAsState(initial = null)
+    val posLoaded by vm.posLoaded.collectAsState()
+    // Постранично/фулскрин — только проза (EPUB, Гопала-чампу, Чайтанья-Бхагавата).
+    // Списки стихов (ШБ/БГ) всегда лентой: страница = стих там не нужна.
+    val paged = isProse && (pagedOpt ?: false)
     // Позиция при переключении прокрутка<->постранично (старт из закладки)
     var pagedStart by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else vm.lastPage) }
     var currentPage by rememberSaveable { mutableStateOf(if (vm.anchorPending) vm.startIndex else vm.lastPage) }
+    var posRestored by rememberSaveable { mutableStateOf(false) }
+    // Позиция с диска приходит асинхронно: досстанавливаем страницу до первого рендера
+    LaunchedEffect(posLoaded) {
+        if (posLoaded && !posRestored) {
+            val p = if (vm.anchorPending) vm.startIndex else vm.lastPage
+            pagedStart = p
+            currentPage = p
+            posRestored = true
+        }
+    }
     var pendingListPos by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val density = LocalDensity.current
     val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
@@ -130,8 +145,6 @@ fun ChapterScreen(
     val clipScope = rememberCoroutineScope()
     val fontL by vm.settings.fontList.collectAsState(15f)
     val align by vm.settings.paraAlign.collectAsState("justify")
-    val pagedOpt by vm.settings.pagedMode.collectAsState(initial = null)
-    val paged = pagedOpt ?: false
     val listAlign = when (align) {
         "center" -> TextAlign.Center
         "justify" -> TextAlign.Justify
@@ -160,19 +173,24 @@ fun ChapterScreen(
         }
     }
     LaunchedEffect(Unit) {
+        // Ждём появления стихов и чтения позиции с диска:
+        // на холодном старте vm.lastIndex/lastOffset ещё 0 до posLoaded.
+        var waited = 0
+        while ((vm.verses.value.isEmpty() || pagedOpt == null || !vm.posLoaded.value) && waited < 5000) {
+            delay(50)
+            waited += 50
+        }
+        if (vm.verses.value.isEmpty()) return@LaunchedEffect
         val pending = vm.anchorPending
         val i = if (pending) vm.startIndex to vm.startOffset
         else vm.lastIndex to vm.lastOffset
         if (i.first == 0 && i.second == 0) return@LaunchedEffect
-        // Ждём появления стихов: scrollToItem по пустому списку не бросает
-        // исключения — он применяется вхолостую, а якорь сгорает зря.
-        // Не дождались — якорь НЕ гасим, повторим при следующем входе
-        var waited = 0
-        while ((vm.verses.value.isEmpty() || pagedOpt == null) && waited < 5000) {
-            delay(50)
-            waited += 50
-        }
-        if (vm.verses.value.isEmpty() || pagedOpt != false) return@LaunchedEffect
+        // Для прозы в постраничном режиме список не показываем — скроллить нечего.
+        // Для стихов paged всегда false, даже если глобальная настройка включена.
+        val proseNow = com.vedalibrary.app.ui.components.VerseShare.isProseBook(
+            vm.book.value?.id ?: vm.verses.value.firstOrNull()?.row?.bookId
+        )
+        if (proseNow && pagedOpt == true) return@LaunchedEffect
         repeat(10) {
             try {
                 listState.scrollToItem(i.first, i.second)
@@ -196,11 +214,32 @@ fun ChapterScreen(
     // Уход с экрана (на стих, в настройки и т.п.) — запоминаем место для возврата «назад»
     val latestPaged by rememberUpdatedState(paged)
     val latestPage by rememberUpdatedState(currentPage)
+    // ON_STOP — ключевая точка для Huawei/EMUI: экран гаснет, приложение могут
+    // убить сразу после этого. Пишем позицию на диск ДО возможной смерти процесса.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                try {
+                    if (latestPaged) vm.persistNow(page = latestPage, char = vm.lastProseChar)
+                    else vm.persistNow(
+                        index = listState.firstVisibleItemIndex,
+                        offset = listState.firstVisibleItemScrollOffset
+                    )
+                } catch (_: Exception) { }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     DisposableEffect(vm.chapterId) {
         onDispose {
             try {
-                if (latestPaged) vm.lastPage = latestPage
-                else vm.savePos(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                if (latestPaged) vm.persistNow(page = latestPage, char = vm.lastProseChar)
+                else vm.persistNow(
+                    index = listState.firstVisibleItemIndex,
+                    offset = listState.firstVisibleItemScrollOffset
+                )
             } catch (_: Exception) { }
         }
     }
@@ -291,25 +330,27 @@ fun ChapterScreen(
                             modifier = Modifier.size(26.dp)
                         )
                     }
-                    // Переключатель постраничного/прокруточного режима (с сохранением позиции)
-                    IconButton(onClick = {
-                        if (!paged) {
-                            val idx = listState.firstVisibleItemIndex
-                            val off = listState.firstVisibleItemScrollOffset
-                            pagedStart = if (isProse) (off / pageHeightPx) else idx
-                            currentPage = pagedStart
-                            clipScope.launch { vm.settings.setPagedMode(true) }
-                        } else {
-                            pendingListPos = if (isProse) (0 to currentPage * pageHeightPx) else (currentPage to 0)
-                            clipScope.launch { vm.settings.setPagedMode(false) }
+                    // Переключатель постраничного/прокруточного режима (с сохранением позиции).
+                    // Только проза: спискам стихов страница = стих не нужна.
+                    if (isProse) {
+                        IconButton(onClick = {
+                            if (!paged) {
+                                val off = listState.firstVisibleItemScrollOffset
+                                pagedStart = off / pageHeightPx
+                                currentPage = pagedStart
+                                clipScope.launch { vm.settings.setPagedMode(true) }
+                            } else {
+                                pendingListPos = 0 to currentPage * pageHeightPx
+                                clipScope.launch { vm.settings.setPagedMode(false) }
+                            }
+                        }) {
+                            Icon(
+                                imageVector = if (paged) IconPagedBook else IconScrollList,
+                                contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
+                                modifier = Modifier.size(26.dp),
+                                tint = if (paged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    }) {
-                        Icon(
-                            imageVector = if (paged) IconPagedBook else IconScrollList,
-                            contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
-                            modifier = Modifier.size(26.dp),
-                            tint = if (paged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -341,7 +382,7 @@ fun ChapterScreen(
     }) { pad ->
         val lineSp = if (book?.id?.startsWith("epub-") == true || shownVerses.firstOrNull()?.row?.bookId?.startsWith("epub-") == true) 0.9f else 1.35f
         val contentMod = if (fullscreen) Modifier else Modifier.padding(pad)
-        if (pagedOpt == null) {
+        if (pagedOpt == null || !posLoaded) {
             Box(contentMod.fillMaxSize())
         } else if (paged) {
             if (isProse) {
@@ -353,8 +394,8 @@ fun ChapterScreen(
                     lineSpacing = lineSp,
                     startPage = pagedStart,
                     initialChar = vm.lastProseChar,
-                    onCharChange = { vm.lastProseChar = it },
-                    onPageChange = { currentPage = it; pagedStart = it; vm.lastPage = it },
+                    onCharChange = { vm.onPagedChange(currentPage, it) },
+                    onPageChange = { currentPage = it; pagedStart = it; vm.onPagedChange(it, vm.lastProseChar) },
                     fullscreen = fullscreen,
                     onToggleFullscreen = toggleFullscreen,
                 )
@@ -368,7 +409,7 @@ fun ChapterScreen(
                 onVerse = onVerse,
                 onToggleFullscreen = toggleFullscreen,
                 startPage = pagedStart,
-                onPageChange = { currentPage = it; pagedStart = it; vm.lastPage = it },
+                onPageChange = { currentPage = it; pagedStart = it; vm.onPagedChange(it, vm.lastProseChar) },
                 fullscreen = fullscreen,
             )
         } else LazyColumn(
@@ -429,7 +470,9 @@ fun ChapterScreen(
                     }
                 },
                 onCards = { vm.toCards(it) },
-                onToggleFullscreen = toggleFullscreen
+                // Фулскрин по двойному тапу — только проза; у списков стихов
+                // двойной тап не должен ничего переключать.
+                onToggleFullscreen = if (isProse) toggleFullscreen else ({})
             )
         }
     }
@@ -890,67 +933,3 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
     }
 }
 
-private val IconPagedBook: androidx.compose.ui.graphics.vector.ImageVector by lazy {
-    androidx.compose.ui.graphics.vector.ImageVector.Builder(
-        name = "PagedBook",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        val stroke = SolidColor(androidx.compose.ui.graphics.Color.Black)
-        path(
-            stroke = stroke,
-            strokeLineWidth = 1.9f,
-            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
-            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round
-        ) {
-            // Левая и правая страницы раскрытой книги + корешок
-            moveTo(12f, 6f)
-            curveTo(10f, 4.5f, 6.5f, 4f, 3f, 4.5f)
-            lineTo(3f, 18.5f)
-            curveTo(6.5f, 18f, 10f, 18.5f, 12f, 20f)
-            moveTo(12f, 6f)
-            curveTo(14f, 4.5f, 17.5f, 4f, 21f, 4.5f)
-            lineTo(21f, 18.5f)
-            curveTo(17.5f, 18f, 14f, 18.5f, 12f, 20f)
-            moveTo(12f, 6f)
-            lineTo(12f, 20f)
-            // Строки текста на страницах
-            moveTo(5.5f, 9f); lineTo(9.5f, 9f)
-            moveTo(5.5f, 12f); lineTo(9.5f, 12f)
-            moveTo(5.5f, 15f); lineTo(9.5f, 15f)
-            moveTo(14.5f, 9f); lineTo(18.5f, 9f)
-            moveTo(14.5f, 12f); lineTo(18.5f, 12f)
-            moveTo(14.5f, 15f); lineTo(18.5f, 15f)
-        }
-    }.build()
-}
-
-private val IconScrollList: androidx.compose.ui.graphics.vector.ImageVector by lazy {
-    androidx.compose.ui.graphics.vector.ImageVector.Builder(
-        name = "ScrollList",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        val stroke = SolidColor(androidx.compose.ui.graphics.Color.Black)
-        path(
-            stroke = stroke,
-            strokeLineWidth = 1.9f,
-            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
-            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round
-        ) {
-            // Строки непрерывной ленты
-            moveTo(4f, 6f); lineTo(13f, 6f)
-            moveTo(4f, 10f); lineTo(13f, 10f)
-            moveTo(4f, 14f); lineTo(13f, 14f)
-            moveTo(4f, 18f); lineTo(11f, 18f)
-            // Двойная вертикальная стрелка прокрутки
-            moveTo(18f, 5.5f); lineTo(18f, 18.5f)
-            moveTo(15.5f, 8f); lineTo(18f, 5.5f); lineTo(20.5f, 8f)
-            moveTo(15.5f, 16f); lineTo(18f, 18.5f); lineTo(20.5f, 16f)
-        }
-    }.build()
-}

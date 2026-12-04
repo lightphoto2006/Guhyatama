@@ -11,13 +11,16 @@ import com.vedalibrary.app.data.local.GeneralNote
 import com.vedalibrary.app.data.local.VerseRow
 import com.vedalibrary.app.data.local.VerseText
 import com.vedalibrary.app.data.settings.ReaderSettings
+import com.vedalibrary.app.data.settings.ReadingPositions
 import com.vedalibrary.app.ui.components.GbHtml
 import com.vedalibrary.app.ui.components.VerseShare
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -495,6 +498,7 @@ class ReaderViewModel @Inject constructor(
 class ChapterViewModel @Inject constructor(
     private val db: AppDatabase,
     val settings: com.vedalibrary.app.data.settings.ReaderSettings,
+    private val positions: ReadingPositions,
     saved: SavedStateHandle
 ) : ViewModel() {
     val chapterId: String = run {
@@ -515,7 +519,26 @@ class ChapterViewModel @Inject constructor(
     var lastOffset: Int = startOffset
         private set
     var lastPage: Int = startIndex
+        private set
     var lastProseChar: Int = -1
+        private set
+    /** true после чтения позиции с диска: экран не рендерим, пока не знаем место */
+    private val _posLoaded = MutableStateFlow(true)
+    val posLoaded: StateFlow<Boolean> = _posLoaded
+    private var persistJob: Job? = null
+
+    init {
+        try {
+            // Закладка важнее сохранённой позиции: она — осознанный переход
+            if (!anchorPending) positions.loadSync(chapterId)?.let { p ->
+                lastIndex = p.index
+                lastOffset = p.offset
+                lastPage = p.page
+                lastProseChar = p.char
+            }
+        } catch (_: Exception) { }
+    }
+
     fun anchorDone() { anchorPending = false }
     fun savePos(i: Int, o: Int) {
         if (anchorPending) {
@@ -526,6 +549,42 @@ class ChapterViewModel @Inject constructor(
         }
         lastIndex = i
         lastOffset = o
+        persistSoon()
+    }
+
+    /** Постраничный режим: запоминаем и страницу, и символьный якорь. */
+    fun onPagedChange(page: Int, char: Int) {
+        lastPage = page
+        lastProseChar = char
+        persistSoon()
+    }
+
+    /** Немедленная запись — ON_STOP/onDispose. Не зависит от viewModelScope:
+     *  при уходе с экрана Hilt очищает VM и запущенные в нём корутины. */
+    fun persistNow(
+        index: Int = lastIndex,
+        offset: Int = lastOffset,
+        page: Int = lastPage,
+        char: Int = lastProseChar
+    ) {
+        lastIndex = index
+        lastOffset = offset
+        lastPage = page
+        lastProseChar = char
+        persistJob?.cancel()
+        positions.saveNow(chapterId, ReadingPositions.Pos(index, offset, page, char))
+    }
+
+    /** Дебаунс: при быстром листании не пишем DataStore на каждую страницу. */
+    private fun persistSoon() {
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            delay(350)
+            positions.saveNow(
+                chapterId,
+                ReadingPositions.Pos(lastIndex, lastOffset, lastPage, lastProseChar)
+            )
+        }
     }
     private val chDef = viewModelScope.async {
         try { db.library().chapter(chapterId) } catch (_: Exception) { null }
@@ -626,6 +685,7 @@ class ChapterViewModel @Inject constructor(
 class VerseDetailViewModel @Inject constructor(
     private val db: AppDatabase,
     val settings: ReaderSettings,
+    private val positions: ReadingPositions,
     @ApplicationContext private val ctx: Context,
     saved: SavedStateHandle
 ) : ViewModel() {
@@ -633,6 +693,67 @@ class VerseDetailViewModel @Inject constructor(
         val raw = saved.get<String>("verseId") ?: ""
         // ID содержит '/' (book/song/ch/txt) — в route он encoded
         try { android.net.Uri.decode(raw) } catch (_: Exception) { raw }
+    }
+
+    /** Позиция чтения стиха/лекции: переживает kill процесса (EMUI). */
+    private val _posLoaded = MutableStateFlow(true)
+    val posLoaded: StateFlow<Boolean> = _posLoaded
+    var lastIndex: Int = 0
+        private set
+    var lastOffset: Int = 0
+        private set
+    var lastPage: Int = 0
+        private set
+    var lastChar: Int = -1
+        private set
+    private var persistJob: Job? = null
+
+    init {
+        try {
+            positions.loadSync(verseId)?.let { p ->
+                lastIndex = p.index
+                lastOffset = p.offset
+                lastPage = p.page
+                lastChar = p.char
+            }
+        } catch (_: Exception) { }
+    }
+
+    fun onScroll(index: Int, offset: Int) {
+        lastIndex = index
+        lastOffset = offset
+        persistSoon()
+    }
+
+    fun onPaged(page: Int, char: Int) {
+        lastPage = page
+        lastChar = char
+        persistSoon()
+    }
+
+    fun persistNow(
+        index: Int = lastIndex,
+        offset: Int = lastOffset,
+        page: Int = lastPage,
+        char: Int = lastChar
+    ) {
+        lastIndex = index
+        lastOffset = offset
+        lastPage = page
+        lastChar = char
+        persistJob?.cancel()
+        positions.saveNow(verseId, ReadingPositions.Pos(index, offset, page, char))
+    }
+
+    private fun persistSoon() {
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            delay(350)
+            positions.saveNow(
+                verseId,
+                ReadingPositions.Pos(lastIndex, lastOffset, lastPage, lastChar)
+            )
+        }
     }
     /** Подсветка из поиска (?hl=): мотаем к месту и красим совпадение */
     val highlight: String = run {

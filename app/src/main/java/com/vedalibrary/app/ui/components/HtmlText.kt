@@ -533,6 +533,10 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
     var justifyManual: Boolean = false
     var wrapHyphens: Boolean = true
     var eraseArgb: Int = android.graphics.Color.BLACK
+    internal var prewrappedSoftBreaks: Set<Int>? = null
+    internal var justifyLastLine: Boolean = false
+
+    internal fun currentSoftBreaks(): Set<Int> = softWrapNewlines?.toSet() ?: emptySet()
 
     private var rawSource: CharSequence? = null
     private var wrappedWidth: Int = -1
@@ -694,8 +698,9 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
         if (line < 0 || line >= layout.lineCount) return null
         val sp = text as? android.text.Spanned ?: return null
         val le = layout.getLineEnd(line)
-        if (le <= 0 || le >= sp.length) return null
-        if (sp[le - 1] == '\n' && softWrapNewlines?.contains(le - 1) != true) return null
+        if (le <= 0) return null
+        if (le >= sp.length && !justifyLastLine) return null
+        if (sp[le - 1] == '\n' && softWrapNewlines?.contains(le - 1) != true && prewrappedSoftBreaks?.contains(le - 1) != true) return null
         val ls = layout.getLineStart(line)
         val ve = layout.getLineVisibleEnd(line)
         if (ve <= ls) return null

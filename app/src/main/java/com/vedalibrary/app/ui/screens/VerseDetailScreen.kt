@@ -6,35 +6,50 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
 import android.net.Uri
+import android.text.SpannableStringBuilder
+import android.text.style.StyleSpan
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vedalibrary.app.ui.components.BookmarkButton
 import com.vedalibrary.app.ui.components.FavoriteStarButton
 import com.vedalibrary.app.ui.components.GbHtml
 import com.vedalibrary.app.ui.components.HtmlText
 import com.vedalibrary.app.ui.components.SynonymLine
 import com.vedalibrary.app.ui.components.VerseShare
+import com.vedalibrary.app.ui.util.ReadingFullscreen
 import com.vedalibrary.app.ui.util.VolumeFont
 import com.vedalibrary.app.ui.vm.VerseDetailViewModel
 import kotlinx.coroutines.launch
@@ -68,7 +83,20 @@ fun VerseDetailScreen(
     // Выравнивание текстовых блоков: по ширине | по центру | влево (санскрит/транслит всегда по центру)
     val centerBlock = align == "center"
     val justifyBlock = align == "justify"
-    fun go(id: String?) { if (id != null) onNavigateReplace(id) }
+    var fullscreen by rememberSaveable {
+        mutableStateOf(
+            if (ReadingFullscreen.keepOnReplace) {
+                ReadingFullscreen.keepOnReplace = false
+                true
+            } else false
+        )
+    }
+    fun go(id: String?) {
+        if (id != null) {
+            ReadingFullscreen.keepOnReplace = fullscreen
+            onNavigateReplace(id)
+        }
+    }
     val land = androidx.compose.ui.platform.LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     // Лекции Шьямакунды: verse.text — служебное название лекции, а не текст для чтения
     val lectureBook = remember(book?.id) { VerseShare.isLectureBook(book?.id) }
@@ -79,6 +107,117 @@ fun VerseDetailScreen(
     val findFocus = remember { FocusRequester() }
     LaunchedEffect(findOpen) { if (findOpen) try { findFocus.requestFocus() } catch (_: Exception) { } }
     val hl = vm.highlight
+    // ── Режимы чтения: фулскрин + постранично (стихи с комментарием, лекции) ──
+    val pagedOpt by vm.settings.pagedMode.collectAsState(initial = null)
+    val paged = pagedOpt ?: false
+    val posLoaded by vm.posLoaded.collectAsState()
+    val view = LocalView.current
+    DisposableEffect(fullscreen) {
+        ReadingFullscreen.active.value = fullscreen
+        val c = WindowCompat.getInsetsController((view.context as android.app.Activity).window, view)
+        c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (fullscreen) c.hide(WindowInsetsCompat.Type.systemBars())
+        else c.show(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            if (!ReadingFullscreen.keepOnReplace) {
+                ReadingFullscreen.active.value = false
+                c.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+    BackHandler(enabled = fullscreen) { fullscreen = false }
+    val listState = rememberLazyListState()
+    val modeScope = rememberCoroutineScope()
+    var pagedStartPage by rememberSaveable { mutableStateOf(0) }
+    var pagedStartChar by rememberSaveable { mutableStateOf(-1) }
+    var pagedAnchorKey by remember { mutableStateOf<String?>(null) }
+    var currentPagedKey by remember { mutableStateOf<String?>(null) }
+    var scrollTargetKey by remember { mutableStateOf<String?>(null) }
+    var scrollRestored by rememberSaveable { mutableStateOf(false) }
+    // Позиция с диска (после kill процесса) — до первого рендера
+    LaunchedEffect(posLoaded) {
+        if (posLoaded) {
+            pagedStartPage = vm.lastPage
+            pagedStartChar = vm.lastChar
+        }
+    }
+    LaunchedEffect(posLoaded, v?.id) {
+        val verse = v ?: return@LaunchedEffect
+        if (!posLoaded || scrollRestored || hl.isNotBlank()) return@LaunchedEffect
+        scrollRestored = true
+        if (vm.lastIndex == 0 && vm.lastOffset == 0) return@LaunchedEffect
+        repeat(12) {
+            try {
+                listState.scrollToItem(vm.lastIndex, vm.lastOffset)
+                if (listState.firstVisibleItemIndex == vm.lastIndex) return@LaunchedEffect
+            } catch (_: Exception) { }
+            kotlinx.coroutines.delay(60)
+        }
+    }
+    // Ключи item'ов ленты: по ним переключаемся страница <-> лента без потери места
+    val lazyKeys = remember(v?.id, san, tra, syn, trl, pur, lectureBook, audioSrc != null) {
+        val out = ArrayList<String>()
+        val verse = v
+        if (verse != null) {
+            if (san && !verse.sanskrit.isNullOrBlank()) out += "sanskrit"
+            if (audioSrc != null) out += "audio"
+            if (tra && verse.text.isNotBlank() && !lectureBook) out += "text"
+            if (syn && !verse.synonyms.isNullOrBlank()) out += "synonyms"
+            if (trl && !verse.translation.isNullOrBlank()) out += "translation"
+            if (pur && !verse.purport.isNullOrBlank()) out += "purport"
+            out += "related"
+            out += "similar"
+        }
+        out
+    }
+    LaunchedEffect(paged, scrollTargetKey, lazyKeys) {
+        val key = scrollTargetKey ?: return@LaunchedEffect
+        if (paged) return@LaunchedEffect
+        val idx = lazyKeys.indexOf(key)
+        if (idx < 0) { scrollTargetKey = null; return@LaunchedEffect }
+        repeat(12) {
+            try {
+                listState.scrollToItem(idx)
+                if (listState.firstVisibleItemIndex == idx) {
+                    scrollTargetKey = null
+                    return@LaunchedEffect
+                }
+            } catch (_: Exception) { }
+            kotlinx.coroutines.delay(60)
+        }
+        scrollTargetKey = null
+    }
+    LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+        if (!paged) vm.onScroll(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+    }
+    val latestPaged by rememberUpdatedState(paged)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                try {
+                    if (latestPaged) vm.persistNow(page = pagedStartPage, char = pagedStartChar)
+                    else vm.persistNow(
+                        index = listState.firstVisibleItemIndex,
+                        offset = listState.firstVisibleItemScrollOffset
+                    )
+                } catch (_: Exception) { }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    DisposableEffect(v?.id) {
+        onDispose {
+            try {
+                if (latestPaged) vm.persistNow(page = pagedStartPage, char = pagedStartChar)
+                else vm.persistNow(
+                    index = listState.firstVisibleItemIndex,
+                    offset = listState.firstVisibleItemScrollOffset
+                )
+            } catch (_: Exception) { }
+        }
+    }
     val findQuery = findQ.trim()
     val hlActive = if (findQuery.length >= 2) findQuery else hl
     val matches = remember(v?.id, findQuery, san, tra, syn, trl, pur, book?.language, audioSrc != null) {
@@ -120,7 +259,9 @@ fun VerseDetailScreen(
     }
 
     Scaffold(
+        contentWindowInsets = if (fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         topBar = {
+            if (!fullscreen) {
             if (findOpen) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = if (land) 0.dp else 2.dp, bottom = if (land) 0.dp else 2.dp),
@@ -242,11 +383,48 @@ fun VerseDetailScreen(
                             )
                         }
                     }
+                    // Постранично / лента (стихи с комментарием, лекции)
+                    val togglePaged: () -> Unit = {
+                        if (!paged) {
+                            pagedAnchorKey =
+                                listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
+                            modeScope.launch { vm.settings.setPagedMode(true) }
+                        } else {
+                            scrollTargetKey = currentPagedKey
+                            modeScope.launch { vm.settings.setPagedMode(false) }
+                        }
+                    }
+                    if (land) {
+                        Box(
+                            Modifier.size(26.dp).clickable { togglePaged() },
+                            contentAlignment = androidx.compose.ui.Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (paged) IconPagedBook else IconScrollList,
+                                contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
+                                modifier = Modifier.size(15.dp),
+                                tint = if (paged) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = togglePaged) {
+                            Icon(
+                                imageVector = if (paged) IconPagedBook else IconScrollList,
+                                contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
+                                modifier = Modifier.size(26.dp),
+                                tint = if (paged) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
+            }
             }
         }
         },
         bottomBar = {
+            if (!fullscreen) {
             // Компактная строка «Пред/След»: TextButton занимал 48dp при тексте 14sp.
             // В портрете — тот же приём, что в ландшафте: текст-ссылка с малым padding.
             Row(
@@ -274,6 +452,7 @@ fun VerseDetailScreen(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     color = nextColor
                 )
+            }
             }
         }
     ) { pad ->
@@ -336,7 +515,6 @@ fun VerseDetailScreen(
         // audioSrc в КЛЮЧАХ: появление аудио-строки сдвигает номера секций вниз —
         // без пересчёта цель уезжала на секцию выше
         val hp = vm.highlightField
-        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val target = remember(verse?.id, hl, hp, san, tra, syn, trl, pur, book?.language, audioSrc != null) {
             data class T(val idx: Int, val frac: Float)
             if (verse == null || hl.isBlank()) T(-1, 0f)
@@ -427,6 +605,19 @@ fun VerseDetailScreen(
             val delta = size * mf - vh * 0.30f
             if (size > 0 && vh > 0 && delta > 0f) { try { listState.scrollBy(delta) } catch (_: Exception) { } }
         }
+        val lecRefPaged = remember(verse?.id, book?.id, syn, lecCtx) {
+            val vs = verse
+            if (vs != null && syn && !vs.synonyms.isNullOrBlank()) parseLectureRef(vs.synonyms!!, lecCtx)
+            else null
+        }
+        val pagedSections = remember(verse?.id, book?.language, book?.id, lectureBook, san, tra, syn, trl, pur, align, font, lecRefPaged) {
+            val vs = verse ?: return@remember emptyList()
+            buildPagedSections(
+                verse = vs, book = book, lectureBook = lectureBook,
+                san = san, tra = tra, syn = syn && lecRefPaged == null, trl = trl, pur = pur,
+                centerBlock = centerBlock, justifyBlock = justifyBlock, font = font
+            )
+        }
         if (verse == null) {
             Box(Modifier.padding(pad).fillMaxSize()) {
                 Text(
@@ -438,9 +629,64 @@ fun VerseDetailScreen(
                 )
             }
         }
+        else if (pagedOpt == null || !posLoaded) {
+            Box(Modifier.padding(pad).fillMaxSize())
+        }
+        else if (paged) {
+            PagedHtml(
+                sections = pagedSections,
+                modifier = if (fullscreen) Modifier else Modifier.padding(pad),
+                lineSpacing = 1.0f,
+                startPage = pagedStartPage,
+                startChar = pagedStartChar,
+                startKey = pagedAnchorKey,
+                onPageChange = { page, char, key ->
+                    currentPagedKey = key
+                    pagedStartPage = page
+                    pagedStartChar = char
+                    vm.onPaged(page, char)
+                    if (pagedAnchorKey != null) pagedAnchorKey = null
+                },
+                fullscreen = fullscreen,
+                onToggleFullscreen = { fullscreen = !fullscreen },
+                onPrevVerse = { go(prevId) },
+                onNextVerse = { go(nextId) },
+                headerContent = if (lecRefPaged != null && verse != null) {
+                    {
+                        val isLecture = lectureBook
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                openRef(lecRefPaged.code, lecRefPaged.song, lecRefPaged.ch, lecRefPaged.txt)
+                            }.padding(vertical = if (isLecture) 4.dp else 8.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (isLecture) "Прочитать оригинальные стихи" else verse.synonyms!!.trim(),
+                                fontWeight = if (isLecture) androidx.compose.ui.text.font.FontWeight.Normal
+                                    else androidx.compose.ui.text.font.FontWeight.Bold,
+                                fontSize = font.sp,
+                                color = if (isLecture) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "→",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                } else null,
+            )
+        }
         else LazyColumn(
             // 6dp вместо 16: больше текста на экране — как в поиске и списке главы
-            Modifier.padding(pad).padding(horizontal = 8.dp)
+            (if (fullscreen) Modifier else Modifier.padding(pad)).padding(horizontal = 8.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { fullscreen = !fullscreen }
+                    )
+                }
                 .pointerInput(prevId, nextId) {
                     var dx = 0f
                     detectHorizontalDragGestures(
@@ -450,10 +696,10 @@ fun VerseDetailScreen(
                 },
             state = listState
         ) {
-            if (san && !verse.sanskrit.isNullOrBlank()) item {
+            if (san && !verse.sanskrit.isNullOrBlank()) item(key = "sanskrit") {
                 HtmlText(verse.sanskrit!!, Modifier.fillMaxWidth().padding(vertical = 12.dp), center = true, fontSizeSp = font + 2, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive)
             }
-            if (audioSrc != null) item {
+            if (audioSrc != null) item(key = "audio") {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.Center
@@ -498,13 +744,13 @@ fun VerseDetailScreen(
             }
             // У лекций в text лежит «Лекция №226 по стихам 96-132» — это шапка,
             // уже показанная строкой «ЧЧ 3.4.96-132 Лекция №226» наверху
-            if (tra && verse.text.isNotBlank() && !lectureBook) item {
+            if (tra && verse.text.isNotBlank() && !lectureBook) item(key = "text") {
                 val translitHtml = remember(verse.id, book?.language) {
                     if (book?.language == "rus") GbHtml.cyrillicTranslit(verse.text) else verse.text
                 }
                 HtmlText(translitHtml, Modifier.fillMaxWidth().padding(vertical = 8.dp), center = true, fontSizeSp = font, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive)
             }
-            if (syn && !verse.synonyms.isNullOrBlank()) item {
+            if (syn && !verse.synonyms.isNullOrBlank()) item(key = "synonyms") {
                 // Привязка лекции («ЧЧ 1.4.73-82») — кнопка перехода к первому стиху,
                 // а не словарь (там по «ЧЧ» смотреть нечего)
                 val lecRef = remember(verse.id, book?.id) {
@@ -546,7 +792,7 @@ fun VerseDetailScreen(
                     }
                 }
             }
-            if (trl && !verse.translation.isNullOrBlank()) item {
+            if (trl && !verse.translation.isNullOrBlank()) item(key = "translation") {
                 val translationHtml = remember(verse.id, book?.language, lectureBook) {
                     val h = if (book?.language == "rus") GbHtml.cyrillicTerms(verse.translation) else verse.translation!!
                     // «226 (3.4.96-132)» / «Лекция №226 …» в начале тела — служебная
@@ -557,7 +803,7 @@ fun VerseDetailScreen(
                 HtmlText(translationHtml, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = if (land) 0.dp else 2.dp), center = centerBlock && !proseBody, justify = justifyBlock, fontSizeSp = font, bold = !lectureBook && !proseBody, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onVerseRef = ::openRef,
                     refSong = lecCtx?.first, refCh = lecCtx?.second, refWork = lecCtx?.third)
             }
-            if (pur && !verse.purport.isNullOrBlank()) item {
+            if (pur && !verse.purport.isNullOrBlank()) item(key = "purport") {
                 val purportHtml = remember(verse.id, book?.language, lectureBook) {
                     val h = if (book?.language == "rus") GbHtml.cyrillicTerms(verse.purport) else verse.purport!!
                     // «Файл: 226 (3.4.96-132).docx» — тоже техническая шапка
@@ -567,8 +813,8 @@ fun VerseDetailScreen(
                 HtmlText(purportHtml, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = if (land) 0.dp else 2.dp), center = centerBlock && !proseBody, justify = justifyBlock, fontSizeSp = font, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onVerseRef = ::openRef,
                     refSong = lecCtx?.first, refCh = lecCtx?.second, refWork = lecCtx?.third)
             }
-            item { RelatedSections(vm, onNavigate) }
-            item { SimilarSection(vm, verse, onNavigate, font) }
+            item(key = "related") { RelatedSections(vm, onNavigate) }
+            item(key = "similar") { SimilarSection(vm, verse, onNavigate, font) }
         }
         // Диалог нехватки TTS: вести устанавливать движок / скачивать голос
         if (ttsDlg != null) {
@@ -628,6 +874,76 @@ private fun stripLeading(html: String, re: Regex): String {
 
 private fun stripLeadingLectureHeader(html: String): String = stripLeading(html, LEC_HEAD_P_RE)
 private fun stripLeadingFileLine(html: String): String = stripLeading(html, FILE_LINE_P_RE)
+
+/** Секции для постраничного режима: тот же HTML-контент, что в ленте
+ *  (санскрит, транслит, пословник, перевод, комментарий), но без аудио,
+ *  связанных стихов и прочих интерактивных блоков. */
+private fun buildPagedSections(
+    verse: com.vedalibrary.app.data.local.Verse,
+    book: com.vedalibrary.app.data.local.Book?,
+    lectureBook: Boolean,
+    san: Boolean, tra: Boolean, syn: Boolean, trl: Boolean, pur: Boolean,
+    centerBlock: Boolean, justifyBlock: Boolean, font: Float
+): List<PagedHtmlSection> {
+    val out = ArrayList<PagedHtmlSection>()
+    val rus = book?.language == "rus"
+    val proseBody = VerseShare.isProseBook(book?.id)
+    if (san && !verse.sanskrit.isNullOrBlank()) {
+        out += PagedHtmlSection(
+            key = "sanskrit",
+            text = htmlToSpanned(verse.sanskrit!!),
+            center = true,
+            fontSizeSp = font + 2
+        )
+    }
+    if (tra && verse.text.isNotBlank() && !lectureBook) {
+        val h = if (rus) GbHtml.cyrillicTranslit(verse.text) else verse.text
+        out += PagedHtmlSection(
+            key = "text",
+            text = htmlToSpanned(h),
+            center = true,
+            fontSizeSp = font
+        )
+    }
+    if (syn && !verse.synonyms.isNullOrBlank()) {
+        val lines = GbHtml.synonymLines(verse.synonyms)
+        val txt = lines.joinToString("\n") { line ->
+            val (w, t) = GbHtml.splitHead(line)
+            (if (rus) com.vedalibrary.app.ui.components.IastCyrillic.convert(w) else w) + " " + t
+        }
+        if (txt.isNotBlank()) {
+            out += PagedHtmlSection(
+                key = "synonyms",
+                text = txt,
+                fontSizeSp = font - 1
+            )
+        }
+    }
+    if (trl && !verse.translation.isNullOrBlank()) {
+        val h0 = if (rus) GbHtml.cyrillicTerms(verse.translation) else verse.translation!!
+        val h = if (lectureBook) stripLeadingLectureHeader(h0) else h0
+        out += PagedHtmlSection(
+            key = "translation",
+            text = htmlToSpanned(h),
+            center = centerBlock && !proseBody,
+            justify = justifyBlock,
+            bold = !lectureBook && !proseBody,
+            fontSizeSp = font
+        )
+    }
+    if (pur && !verse.purport.isNullOrBlank()) {
+        val h0 = if (rus) GbHtml.cyrillicTerms(verse.purport) else verse.purport!!
+        val h = if (lectureBook) stripLeadingFileLine(h0) else h0
+        out += PagedHtmlSection(
+            key = "purport",
+            text = htmlToSpanned(h),
+            center = centerBlock && !proseBody,
+            justify = justifyBlock,
+            fontSizeSp = font
+        )
+    }
+    return out
+}
 
 /** Привязка лекции («ЧЧ 1.4.73-82», «БГ 2.13», «ШБ 1.8.34») -> цель для openRef.
  *  Диапазон режется до первого стиха («73-82» -> «73»): ведут на первый стих ссылки */
