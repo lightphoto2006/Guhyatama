@@ -196,6 +196,13 @@ interface LibraryDao {
     @Query("SELECT * FROM chapters WHERE id = :id") suspend fun chapter(id: String): Chapter?
     @Query("SELECT * FROM verses WHERE id = :id") suspend fun verse(id: String): Verse?
     @Query("SELECT * FROM books WHERE id = :id") suspend fun book(id: String): Book?
+    /** Книги, в которых реально есть стихи — для выбора данных тура.
+     *  Готовые — первыми, но не отбрасываем старые строки без флага isReady. */
+    @Query("SELECT b.* FROM books b WHERE EXISTS (SELECT 1 FROM verses v WHERE v.bookId = b.id) ORDER BY b.isReady DESC, b.addedAt DESC")
+    suspend fun booksWithVerses(): List<Book>
+    /** Первая глава книги, в которой есть стихи (по порядку глав). */
+    @Query("SELECT v.chapterId FROM verses v JOIN chapters c ON c.id = v.chapterId WHERE v.bookId = :bookId GROUP BY v.chapterId ORDER BY c.`index` LIMIT 1")
+    suspend fun firstChapterWithVerses(bookId: String): String?
     /** Книги с префиксом id (чистка legacy-дублей после смены схемы bookId) */
     @Query("SELECT * FROM books WHERE id LIKE :prefix || '%'") suspend fun booksWithPrefix(prefix: String): List<Book>
     /** Число стихов по главам книги — диагностика пустоты + подписи плиток */
@@ -398,6 +405,11 @@ interface LibraryDao {
     @Query("SELECT * FROM illustrations WHERE bookId = :bookId") suspend fun illustrations(bookId: String): List<Illustration>
     /** Первая картинка книги — миниатюра для сетки библиотеки */
     @Query("SELECT * FROM illustrations WHERE bookId = :bookId ORDER BY id LIMIT 1") suspend fun firstIllustration(bookId: String): Illustration?
+    /** Книга с иллюстрациями — для шага тура (может отличаться от выбранной книги). */
+    @Query("SELECT bookId FROM illustrations LIMIT 1") suspend fun anyBookWithIllustrations(): String?
+    /** Первая иллюстрация книги, привязанная к стиху (кнопка «Читать место»). */
+    @Query("SELECT * FROM illustrations WHERE bookId = :bookId AND verseId IS NOT NULL ORDER BY id LIMIT 1")
+    suspend fun firstIllustrationWithVerse(bookId: String): Illustration?
     @Insert suspend fun insertFlashcard(f: Flashcard): Long
     /** Избранное: все карточки, новые сверху */
     @Query("SELECT * FROM flashcards ORDER BY id DESC") fun flashcardsFlow(): kotlinx.coroutines.flow.Flow<List<Flashcard>>

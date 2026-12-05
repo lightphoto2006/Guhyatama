@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.theme.ReadFont
 import com.vedalibrary.app.ui.vm.DictViewModel
 import kotlinx.coroutines.launch
@@ -40,7 +41,11 @@ fun DictScreen(onVerse: (String) -> Unit, vm: DictViewModel = hiltViewModel()) {
     }) { pad ->
         Column(Modifier.padding(pad)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                FilterChip(showAll, { vm.toggleShowAll() }, { Text(if (vm.lang == "rus") "Все языки" else "All languages") })
+                FilterChip(
+                    showAll, { vm.toggleShowAll() },
+                    { Text(if (vm.lang == "rus") "Все языки" else "All languages") },
+                    modifier = Modifier.coachAnchor("dict.filter")
+                )
             }
             LazyColumn(Modifier.weight(1f)) {
             items(rows, key = { it.verseId }) { r ->
@@ -59,7 +64,12 @@ fun DictScreen(onVerse: (String) -> Unit, vm: DictViewModel = hiltViewModel()) {
                         Text(annotated, maxLines = 3, overflow = TextOverflow.Ellipsis, fontFamily = ReadFont,
                             lineHeight = androidx.compose.material3.LocalTextStyle.current.fontSize * 1.35f)
                     },
-                    modifier = Modifier.clickable { onVerse(r.verseId) }
+                    modifier = Modifier
+                        .then(
+                            if (rows.firstOrNull()?.verseId == r.verseId)
+                                Modifier.coachAnchor("dict.row") else Modifier
+                        )
+                        .clickable { onVerse(r.verseId) }
                 )
                 HorizontalDivider()
             }

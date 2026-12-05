@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.vm.UpdateViewModel
 
 /** Глобальный диалог обновления: версия, «что нового», скачивание, установка.
@@ -118,7 +119,8 @@ fun UpdateSection(vm: UpdateViewModel) {
         OutlinedButton(
             onClick = { vm.checkApp() },
             enabled = st !is UpdateViewModel.State.Checking &&
-                    st !is UpdateViewModel.State.Downloading
+                    st !is UpdateViewModel.State.Downloading,
+            modifier = Modifier.coachAnchor("set.updates.app")
         ) { Text("Проверить обновления приложения") }
         Spacer(Modifier.height(8.dp))
         Text("Книги и аудио", style = MaterialTheme.typography.titleSmall)
@@ -132,7 +134,8 @@ fun UpdateSection(vm: UpdateViewModel) {
         booksMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         OutlinedButton(
             onClick = { vm.checkBooks() },
-            enabled = !booksBusy
+            enabled = !booksBusy,
+            modifier = Modifier.coachAnchor("set.updates.books")
         ) { Text("Обновить список книг") }
         if (books.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))

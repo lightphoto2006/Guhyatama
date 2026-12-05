@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.util.VolumeFont
 import com.vedalibrary.app.ui.vm.QuestionsViewModel
 import kotlinx.coroutines.launch
@@ -31,7 +32,7 @@ fun QuestionsScreen(
         VolumeFont.set(volOwner) { d -> volScope.launch { vm.settings.bumpListFont(d) } }
         onDispose { VolumeFont.clear(volOwner) }
     }
-    Scaffold(topBar = { TopAppBar(title = { Text("Вопросы") }) }) { pad ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Вопросы", modifier = Modifier.coachAnchor("q.title")) }) }) { pad ->
         if (items.isEmpty()) {
             Box(Modifier.padding(pad).fillMaxSize().padding(16.dp)) {
                 Text("Пока пусто. Выделите фрагмент в стихе и выберите «Вопрос».")

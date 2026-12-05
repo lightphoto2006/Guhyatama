@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -49,6 +50,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.vedalibrary.app.data.local.Book
 import com.vedalibrary.app.ui.components.BookmarkIcons
+import com.vedalibrary.app.ui.coach.LocalCoachRegistry
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.vm.FavoritesViewModel
 import com.vedalibrary.app.ui.vm.LibraryViewModel
 import com.vedalibrary.app.ui.vm.NotesViewModel
@@ -74,6 +77,8 @@ fun LibraryScreen(
     val spineW = (screenW - 24.dp - 4.dp * (shelfCols - 1)) / shelfCols
     val spineH = (screenW - 36.dp) / 2 + 52.dp
     val bookmarked by vm.bookmarkedBooks.collectAsState(emptyList())
+    // Для пустого состояния и gating шагов тура: реальный список книг, а не bySection
+    val allBooks by vm.books.collectAsState(initial = null)
     var menuFor by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     // Перетаскивание плиток: долгое нажатие + ведение; отпуск без движения = меню
@@ -91,6 +96,52 @@ fun LibraryScreen(
     // Разовый backfill PUA->IAST для старых импортов (фон, один раз)
     LaunchedEffect(Unit) { vm.backfillPuaIfNeeded() }
     val titles = vm.settings.sectionTitles
+    // Якоря тура: первая видимая секция и первая видимая книга
+    val firstShownIndex = remember(bySection, lang) {
+        titles.indices.firstOrNull { i ->
+            (bySection[i] ?: emptyList()).any { lang == "all" || it.language == lang }
+        }
+    }
+    val firstBookSection = remember(bySection, lang, collapsed) {
+        titles.indices.firstOrNull { i ->
+            i !in collapsed && (bySection[i] ?: emptyList()).any { lang == "all" || it.language == lang }
+        }
+    }
+    // Первая книга с закладкой: id для якоря + плоский индекс в гриде для прокрутки.
+    val firstBookmark = remember(bySection, lang, collapsed, bookmarked, titles) {
+        for (i in titles.indices) {
+            if (i in collapsed) continue
+            val list = (bySection[i] ?: emptyList())
+                .filter { lang == "all" || it.language == lang }
+            val bi = list.indexOfFirst { bookmarked.contains(it.id) }
+            if (bi >= 0) {
+                var index = 0
+                for (j in 0 until i) {
+                    val l = (bySection[j] ?: emptyList())
+                        .filter { lang == "all" || it.language == lang }
+                    if (l.isNotEmpty()) index += 1
+                    if (j !in collapsed) index += l.size
+                }
+                if (list.isNotEmpty()) index += 1 // заголовок своей секции
+                return@remember list[bi].id to (index + bi)
+            }
+        }
+        null
+    }
+    val firstBookmarkedId = firstBookmark?.first
+    val bookmarkScrollIndex = firstBookmark?.second
+    val gridState = rememberLazyGridState()
+    val gridScope = rememberCoroutineScope()
+    val coachReg = LocalCoachRegistry.current
+    DisposableEffect(coachReg, gridState, bookmarkScrollIndex) {
+        val idx = bookmarkScrollIndex
+        if (coachReg != null && idx != null) {
+            coachReg.registerScroll("lib.bookmark", {
+                gridScope.launch { runCatching { gridState.scrollToItem(idx) } }
+            }, gridState)
+        }
+        onDispose { coachReg?.removeScroll("lib.bookmark", gridState) }
+    }
     Scaffold(
         topBar = {
             // Без windowInsetsPadding: система уже резервирует зону иконок (как в Telegram),
@@ -99,7 +150,10 @@ fun LibraryScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { vm.cycleLang() }) {
+                TextButton(
+                    onClick = { vm.cycleLang() },
+                    modifier = Modifier.coachAnchor("lib.lang")
+                ) {
                     Text(when (lang) { "rus" -> "RU"; "eng" -> "EN"; else -> "Все" })
                 }
                 Text(
@@ -108,15 +162,19 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
-                IconButton(onClick = onSettings) {
+                IconButton(onClick = onSettings, modifier = Modifier.coachAnchor("lib.settings")) {
                     Icon(Icons.Filled.Settings, contentDescription = "Настройки", modifier = Modifier.size(26.dp))
                 }
             }
         }
     ) { pad ->
+        if (allBooks?.isEmpty() == true) {
+            EmptyLibrary(Modifier.padding(pad), onSettings)
+        } else {
         LazyVerticalGrid(
             columns = GridCells.Fixed(if (listView) 1 else if (shelf) shelfCols else 2),
             modifier = Modifier.padding(pad).fillMaxSize(),
+            state = gridState,
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(if (listView) 0.dp else if (shelf) 4.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (listView) 0.dp else 12.dp),
@@ -129,6 +187,7 @@ fun LibraryScreen(
                     item(span = { GridItemSpan(maxLineSpan) }, key = "h-$i-$lang") {
                         Row(
                             Modifier.fillMaxWidth().clickable { vm.toggleSection(i) }
+                                .then(if (i == firstShownIndex) Modifier.coachAnchor("lib.section") else Modifier)
                                 .padding(vertical = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -157,6 +216,10 @@ fun LibraryScreen(
                         }
                         .zIndex(if (draggingId == b.id) 1f else 0f)
                         .onSizeChanged { cellPx = it } // ячейка меняет размер при переключении формата
+                        .then(
+                            if (i == firstBookSection && idx == 0) Modifier.coachAnchor("lib.book")
+                            else Modifier
+                        )
                         .pointerInput(b.id, view) {
                             var acc = Offset.Zero
                             detectDragGesturesAfterLongPress(
@@ -205,7 +268,8 @@ fun LibraryScreen(
                                 book = b,
                                 vm = vm,
                                 bookmarked = bookmarked.contains(b.id),
-                                onBookmark = { vm.openBookmark(b.id, onOpenBookmark) }
+                                onBookmark = { vm.openBookmark(b.id, onOpenBookmark) },
+                                anchorBookmark = b.id == firstBookmarkedId
                             )
                             HorizontalDivider()
                         }
@@ -215,14 +279,16 @@ fun LibraryScreen(
                             spineW = spineW,
                             spineH = spineH,
                             bookmarked = bookmarked.contains(b.id),
-                            onBookmark = { vm.openBookmark(b.id, onOpenBookmark) }
+                            onBookmark = { vm.openBookmark(b.id, onOpenBookmark) },
+                            anchorBookmark = b.id == firstBookmarkedId
                         )
                     } else {
                         BookCard(
                             book = b,
                             vm = vm,
                             bookmarked = bookmarked.contains(b.id),
-                            onBookmark = { vm.openBookmark(b.id, onOpenBookmark) }
+                            onBookmark = { vm.openBookmark(b.id, onOpenBookmark) },
+                            anchorBookmark = b.id == firstBookmarkedId
                         )
                     }
                     if (menuFor == b.id) {
@@ -259,6 +325,7 @@ fun LibraryScreen(
             } // конец if (i !in collapsed)
             } // конец forEach по секциям
         }
+        }
     }
     // Подтверждение удаления книги из меню плитки
     val delId = confirmDelete
@@ -282,7 +349,8 @@ fun LibraryScreen(
 
 /** Карточка книги: миниатюра (первая иллюстрация) + название. Сюда позже встанет обложка (Book.coverPath). */@Composable
 private fun BookCard(
-    book: Book, vm: LibraryViewModel, bookmarked: Boolean, onBookmark: () -> Unit
+    book: Book, vm: LibraryViewModel, bookmarked: Boolean, onBookmark: () -> Unit,
+    anchorBookmark: Boolean = false
 ) {
     // Обложка из тулзы — в первую очередь, иначе первая иллюстрация книги.
     // remember+LaunchedEffect вместо produceState: тот же эффект (пересчёт при смене
@@ -357,6 +425,7 @@ private fun BookCard(
                 contentDescription = "Закладка",
                 tint = androidx.compose.ui.graphics.Color(0xFFFFB300),
                 modifier = Modifier.align(Alignment.TopEnd).clickable { onBookmark() }.padding(6.dp).size(30.dp)
+                    .then(if (anchorBookmark) Modifier.coachAnchor("lib.bookmark") else Modifier)
             )
         }
     }
@@ -401,7 +470,8 @@ private fun MiniCover(book: Book, vm: LibraryViewModel, size: Dp) {
  *  Высота ~48dp — на экран помещается в 3-4 раза больше книг, чем в плитках. */
 @Composable
 private fun BookRow(
-    book: Book, vm: LibraryViewModel, bookmarked: Boolean, onBookmark: () -> Unit
+    book: Book, vm: LibraryViewModel, bookmarked: Boolean, onBookmark: () -> Unit,
+    anchorBookmark: Boolean = false
 ) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -422,6 +492,7 @@ private fun BookRow(
                 contentDescription = "Закладка",
                 tint = androidx.compose.ui.graphics.Color(0xFFFFB300),
                 modifier = Modifier.padding(start = 8.dp).clickable { onBookmark() }.size(24.dp)
+                    .then(if (anchorBookmark) Modifier.coachAnchor("lib.bookmark") else Modifier)
             )
         }
         if (!book.isReady) {
@@ -446,7 +517,8 @@ private val spineColors = listOf(
 /** Торец книги для режима «Книжная полка»: сплошной цвет, название двумя
  *  строками вдоль торца, звезда закладки и статус незавершённого импорта. */
 @Composable
-private fun BookSpine(book: Book, spineW: Dp, spineH: Dp, bookmarked: Boolean, onBookmark: () -> Unit) {
+private fun BookSpine(book: Book, spineW: Dp, spineH: Dp, bookmarked: Boolean, onBookmark: () -> Unit,
+                      anchorBookmark: Boolean = false) {
     val title = remember(book.title) { com.vedalibrary.app.ui.components.VerseShare.cleanTitle(book.title) }
     val color = remember(book.id) {
         spineColors[(book.id.hashCode() % spineColors.size + spineColors.size) % spineColors.size]
@@ -498,6 +570,7 @@ private fun BookSpine(book: Book, spineW: Dp, spineH: Dp, bookmarked: Boolean, o
                     contentDescription = "Закладка",
                     tint = androidx.compose.ui.graphics.Color(0xFFFFB300),
                     modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp).clickable { onBookmark() }.size(28.dp)
+                        .then(if (anchorBookmark) Modifier.coachAnchor("lib.bookmark") else Modifier)
                 )
             }
             if (!book.isReady) {
@@ -521,7 +594,7 @@ fun NotesScreen(onVerse: (String) -> Unit = {}, vm: NotesViewModel = hiltViewMod
         onDispose { VolumeFont.clear(volOwner) }
     }
     val fmt = remember { java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()) }
-    Scaffold(topBar = { TopAppBar(title = { Text("Заметки") }) }) { pad ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Заметки", modifier = Modifier.coachAnchor("notes.title")) }) }) { pad ->
         if (items.isEmpty()) {
             Box(Modifier.padding(pad).fillMaxSize().padding(16.dp)) {
                 Text("Пока пусто. Выделите фрагмент текста в стихе и выберите «В заметку».")
@@ -572,7 +645,7 @@ fun FavoritesScreen(onVerse: (String) -> Unit = {}, vm: FavoritesViewModel = hil
         VolumeFont.set(volOwner) { d -> volScope.launch { vm.settings.bumpListFont(d) } }
         onDispose { VolumeFont.clear(volOwner) }
     }
-    Scaffold(topBar = { TopAppBar(title = { Text("Избранное") }) }) { pad ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Избранное", modifier = Modifier.coachAnchor("fav.title")) }) }) { pad ->
         if (items.isEmpty()) {
             Box(Modifier.padding(pad).fillMaxSize().padding(16.dp)) {
                 Text("Пока пусто. Нажмите ☆ при чтении стиха или долгое нажатие на стих в главе → «В избранное».")
@@ -608,6 +681,34 @@ fun FavoritesScreen(onVerse: (String) -> Unit = {}, vm: FavoritesViewModel = hil
                     }
                     HorizontalDivider()
                 }
+            }
+        }
+    }
+}
+
+/** Пустая библиотека: CTA в настройки + якоря для тура. */
+@Composable
+private fun EmptyLibrary(modifier: Modifier, onSettings: () -> Unit) {
+    Column(
+        modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            Modifier.coachAnchor("lib.empty"),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Библиотека пуста", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Добавьте книги в настройках: свои PDF / DOCX / EPUB или книги из каталога обновлений.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onSettings, modifier = Modifier.coachAnchor("lib.empty.import")) {
+                Text("Импорт книг")
             }
         }
     }

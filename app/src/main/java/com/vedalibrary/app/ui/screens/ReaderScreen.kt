@@ -17,6 +17,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.util.VolumeFont
 import com.vedalibrary.app.ui.vm.ReaderViewModel
 import kotlinx.coroutines.launch
@@ -105,7 +106,8 @@ fun ReaderScreen(
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton(
                     onClick = { book?.let { vm.randomInBook(onVerse) } },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.coachAnchor("rd.random")
                 ) { Text("🎲") }
                 Text(
                     "⚙️",
@@ -151,7 +153,7 @@ fun ReaderScreen(
         ) {
             if (illus.isNotEmpty() && book != null && openSong == null) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "illus") {
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(Modifier.fillMaxWidth().coachAnchor("rd.illus")) {
                         ListItem(
                             headlineContent = { Text(if (eng) "Illustrations (${illus.size})" else "Иллюстрации (${illus.size})") },
                             supportingContent = { Text(if (eng) "Open all book pictures" else "Открыть все картинки книги") },
@@ -168,7 +170,7 @@ fun ReaderScreen(
                         title = g.title,
                         subtitle = if (g.showCount) (if (eng) "Chapters: ${g.chapters.size}" else "Глав: ${g.chapters.size}") else null,
                         onClick = { openSong = g.song },
-                        modifier = tileMod()
+                        modifier = if (g.song == visibleGroups.first().song) tileMod().coachAnchor("rd.song") else tileMod()
                     )
                 }
             } else {
@@ -180,7 +182,7 @@ fun ReaderScreen(
                         subtitle = if (prose) null else if (eng) "Verses: ${counts[ch.id] ?: 0}" else "Стихов: ${counts[ch.id] ?: 0}",
                         // Глава из одной лекции (Введение) — сразу в неё, без списка
                         onClick = { vm.openChapterOrVerse(ch.id, onVerse, onChapter) },
-                        modifier = tileMod()
+                        modifier = if (ch.id == shownChapters.first().id) tileMod().coachAnchor("rd.chapter") else tileMod()
                     )
                 }
             }

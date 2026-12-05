@@ -27,6 +27,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vedalibrary.app.ui.components.GbHtml
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.theme.ReadFont
 import com.vedalibrary.app.ui.vm.SearchViewModel
 import kotlinx.coroutines.launch
@@ -68,6 +69,7 @@ fun SearchScreen(vm: SearchViewModel, onVerse: (String, String, String?) -> Unit
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { vm.submitHistory() }),
             modifier = Modifier.fillMaxWidth()
+                .coachAnchor("se.field")
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp))
                 .padding(horizontal = 10.dp, vertical = 2.dp),
             decorationBox = { inner ->
@@ -81,7 +83,7 @@ fun SearchScreen(vm: SearchViewModel, onVerse: (String, String, String?) -> Unit
         )
         // Ряд scope — scale-to-fit: natural-ширина замеряется TextMeasurer,
         // весь ряд сжимается/растягивается под ширину экрана без переноса
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().coachAnchor("se.scope")) {
             val measurer = rememberTextMeasurer()
             val density = LocalDensity.current
             val base = LocalTextStyle.current.copy(fontSize = 14.sp, lineHeight = 16.sp)
@@ -106,14 +108,18 @@ fun SearchScreen(vm: SearchViewModel, onVerse: (String, String, String?) -> Unit
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
         ) {
-            TextButton(onClick = { vm.cycleLang() }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            TextButton(
+                onClick = { vm.cycleLang() },
+                modifier = Modifier.coachAnchor("se.lang"),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) {
                 Text(when (langF) { "rus" -> "RU"; "eng" -> "EN"; else -> "Все" })
             }
             TextButton(onClick = {
                 if (bookF == null) {
                     if (allBooks.isNotEmpty()) vm.setBookFilter(allBooks.first().id)
                 } else vm.setBookFilter(null)
-            }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            }, modifier = Modifier.coachAnchor("se.bookfilter"), contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text(if (bookF == null) "Везде" else "В книге")
             }
         }

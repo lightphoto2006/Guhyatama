@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -20,6 +21,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.compose.*
+import com.vedalibrary.app.ui.coach.CoachController
+import com.vedalibrary.app.ui.coach.CoachOverlay
+import com.vedalibrary.app.ui.coach.CoachRegistry
+import com.vedalibrary.app.ui.coach.CoachTour
+import com.vedalibrary.app.ui.coach.LocalCoachRegistry
+import com.vedalibrary.app.ui.coach.coachAnchor
+import com.vedalibrary.app.ui.vm.UpdateViewModel
 import com.vedalibrary.app.ui.screens.*
 
 object Routes {
@@ -68,6 +76,44 @@ fun VedaNavGraph() {
                               Routes.DICT, Routes.ILLUS, Routes.SETTINGS,
                               Routes.ASK, Routes.ASK_EDIT)
     val inReading = cur in readingRoutes
+
+    // --- Обучение (coach marks) ---
+    val coach: CoachController = hiltViewModel()
+    val registry = remember { CoachRegistry() }
+    val tourVersion by coach.tourVersion.collectAsState(initial = null)
+    val hasBooks by coach.hasBooks.collectAsState(initial = null)
+    val hasBookmarks by coach.hasBookmarks.collectAsState(initial = null)
+    val updateState by updateVm.state.collectAsState()
+    // Диалог обновления перекрывает экран — автозапуск ждёт, пока его закроют.
+    val updateBlocking = updateState is UpdateViewModel.State.Available ||
+        updateState is UpdateViewModel.State.Downloading ||
+        updateState is UpdateViewModel.State.Ready ||
+        updateState is UpdateViewModel.State.AwaitingPermission ||
+        updateState is UpdateViewModel.State.Error
+
+    // Подсветка вкладки соответствует экрану, куда привёл тур.
+    LaunchedEffect(cur) {
+        when (cur) {
+            Routes.LIB, Routes.SEARCH, Routes.NOTES, Routes.QUESTIONS, Routes.CARDS -> selected = cur
+        }
+    }
+    LaunchedEffect(nav) { coach.attach(nav) }
+
+    var autoStarted by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(tourVersion, hasBooks, hasBookmarks, updateBlocking, cur) {
+        val tv = tourVersion ?: return@LaunchedEffect
+        val hb = hasBooks ?: return@LaunchedEffect
+        val hbm = hasBookmarks ?: return@LaunchedEffect
+        if (autoStarted || coach.active || updateBlocking) return@LaunchedEffect
+        if (tv < CoachTour.CURRENT_VERSION && cur == Routes.LIB) {
+            autoStarted = true
+            coach.attach(nav)
+            coach.start(hb, hbm)
+        }
+    }
+
+    CompositionLocalProvider(LocalCoachRegistry provides registry) {
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         contentWindowInsets = if (com.vedalibrary.app.ui.util.ReadingFullscreen.active.value) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         bottomBar = {
@@ -80,6 +126,7 @@ fun VedaNavGraph() {
                 ) {
                     tabs.forEach { (r, e) ->
                         NavigationBarItem(
+                            modifier = Modifier.coachAnchor("tab.$r"),
                             selected = selected == r,
                             onClick = {
                                 val was = selected
@@ -229,8 +276,27 @@ fun VedaNavGraph() {
                 composable(Routes.ILLUS) {
                     IllustrationsScreen(onVerse = { nav.navigate(Routes.verse(it)) })
                 }
-                composable(Routes.SETTINGS) { SettingsScreen(updateVm = updateVm) }
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(
+                        updateVm = updateVm,
+                        onStartTour = { coach.start(hasBooks ?: false, hasBookmarks ?: false) }
+                    )
+                }
             }
         }
     }
+    if (coach.active) {
+        CoachOverlay(
+            step = coach.current,
+            index = coach.index,
+            total = coach.steps.size,
+            registry = registry,
+            onPrev = coach::prev,
+            onNext = coach::next,
+            onSkip = coach::skip,
+            onFinish = coach::finish
+        )
+    }
+    } // outer Box
+    } // CompositionLocalProvider
 }

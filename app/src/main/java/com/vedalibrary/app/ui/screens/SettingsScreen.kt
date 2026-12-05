@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,6 +30,9 @@ import com.vedalibrary.app.data.importer.EpubImporter
 import com.vedalibrary.app.data.importer.PdfImporter
 import com.vedalibrary.app.data.importer.TxtImporter
 import com.vedalibrary.app.data.settings.ReaderSettings
+import com.vedalibrary.app.ui.coach.CoachTour
+import com.vedalibrary.app.ui.coach.LocalCoachRegistry
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.components.VerseShare
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -342,7 +346,11 @@ class SettingsViewModel @Inject constructor(
 private val Context.readerBackupPrefs by androidx.datastore.preferences.preferencesDataStore("backup_prefs")
 
 @Composable
-fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedalibrary.app.ui.vm.UpdateViewModel) {
+fun SettingsScreen(
+    vm: SettingsViewModel = hiltViewModel(),
+    updateVm: com.vedalibrary.app.ui.vm.UpdateViewModel,
+    onStartTour: () -> Unit = {}
+) {
     val san by vm.s.showSanskrit.collectAsState(true)
     val tra by vm.s.showTranslit.collectAsState(true)
     val syn by vm.s.showSynonyms.collectAsState(true)
@@ -353,6 +361,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
     val align by vm.s.paraAlign.collectAsState("justify")
     val view by vm.s.mainView.collectAsState("tiles")
     val theme by vm.s.themeMode.collectAsState("system")
+    val tourVersion by vm.s.tourVersion.collectAsState(0)
     val booksList by vm.books.collectAsState(emptyList())
     val sectionsMap by vm.bookSections.collectAsState(emptyMap())
     val packs by vm.audioPacks.collectAsState(emptyList())
@@ -393,14 +402,60 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
         com.vedalibrary.app.ui.util.VolumeFont.set(volOwner) { d -> volScope.launch { vm.s.bumpListFont(d) } }
         onDispose { com.vedalibrary.app.ui.util.VolumeFont.clear(volOwner) }
     }
+    // Тур: разделы ниже фолда — реестр прокручивает список к нужному item.
+    val coachReg = LocalCoachRegistry.current
+    val settingsList = rememberLazyListState()
+    val settingsScope = rememberCoroutineScope()
+    val coachScrollTargets = remember(booksList.size, packs.size) {
+        mapOf(
+            "set.updates.app" to 4,
+            "set.updates.books" to 5,
+            "set.theme" to 7,
+            "set.view" to 8,
+            "set.toggles" to 9,
+            "set.fonts" to 14,
+            "set.sections" to 15,
+            // 16 — пояснение к разделам, 17… — строки книг; далее «Аудио» (+паки)
+            // и «Заметки и бэкап». Итоговый индекс зависит от числа книг и паков.
+            "set.backup" to (21 + booksList.size + if (packs.isEmpty()) 0 else packs.size)
+        )
+    }
+    DisposableEffect(coachReg, settingsList, coachScrollTargets) {
+        coachScrollTargets.forEach { (key, index) ->
+            coachReg?.registerScroll(key, {
+                settingsScope.launch { runCatching { settingsList.scrollToItem(index) } }
+            }, settingsList)
+        }
+        onDispose {
+            coachScrollTargets.keys.forEach { coachReg?.removeScroll(it, settingsList) }
+        }
+    }
     Scaffold(topBar = { TopAppBar(title = { Text("Настройки") })     }) { pad ->
         Column(Modifier.padding(pad)) {
-        LazyColumn(Modifier.weight(1f).padding(16.dp)) {
+        LazyColumn(state = settingsList, modifier = Modifier.weight(1f).padding(16.dp)) {
+            item {
+                Text("Обучение", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = onStartTour,
+                    modifier = Modifier.fillMaxWidth().coachAnchor("set.tour")
+                ) {
+                    Text(
+                        if (tourVersion < CoachTour.CURRENT_VERSION) "▶ Начать тур"
+                        else "↻ Повторить тур"
+                    )
+                }
+                Text(
+                    "Проведёт по экранам и покажет, что где нажимать.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(12.dp))
+            }
             item { Text("Импорт книг", style = MaterialTheme.typography.titleMedium) }
             item {
                 // Только свои файлы: PDF / DOCX. Книги из сети — через «Обновления» ниже.
                 // Кнопки в размер текста — обе в одну строку.
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).coachAnchor("set.import")) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickPdf.launch("application/pdf") }) { Text("PDF") }
                         OutlinedButton(onClick = { pickDocx.launch("*/*") }) { Text("DOCX") }
@@ -428,12 +483,15 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
                 }
                 Text("Версия приложения: $appVer", style = MaterialTheme.typography.bodySmall)
             }
-            item { Spacer(Modifier.height(12.dp)); Text("Обновления", style = MaterialTheme.typography.titleMedium) }
+            item {
+                Spacer(Modifier.height(12.dp))
+                Text("Обновления", style = MaterialTheme.typography.titleMedium)
+            }
             item { com.vedalibrary.app.ui.components.UpdateSection(updateVm) }
             item { Spacer(Modifier.height(12.dp)); Text("Настройки отображения", style = MaterialTheme.typography.titleMedium) }
             item {
                 Text("Тема", style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).coachAnchor("set.theme"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("system" to "Системная", "light" to "Светлая", "dark" to "Тёмная").forEach { (v, l) ->
                         FilterChip(theme == v, { vm.setTheme(v) }, { Text(l, maxLines = 1) })
                     }
@@ -442,13 +500,13 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
             item {
                 // Формат главного экрана: та же строка-сегмент, что «Выравнивание текста»
                 Text("Формат главного экрана", style = MaterialTheme.typography.bodyMedium)
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).coachAnchor("set.view"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("tiles" to "Плитки", "shelf" to "Полка", "list" to "Список").forEach { (v, l) ->
                         FilterChip(view == v, { vm.mainView(v) }, { Text(l, maxLines = 1) })
                     }
                 }
             }
-            item { SwitchRow("Санскрит (деванагари)", san) { vm.toggle(vm.s::setShowSanskrit, san) } }
+            item { SwitchRow("Санскрит (деванагари)", san, Modifier.coachAnchor("set.toggles")) { vm.toggle(vm.s::setShowSanskrit, san) } }
             item { SwitchRow("Транслитерация", tra) { vm.toggle(vm.s::setShowTranslit, tra) } }
             item { SwitchRow("Пословный перевод", syn) { vm.toggle(vm.s::setShowSynonyms, syn) } }
             item { SwitchRow("Перевод", trl) { vm.toggle(vm.s::setShowTranslation, trl) } }
@@ -457,7 +515,8 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
                 Spacer(Modifier.height(8.dp))
                 // Пишем в DataStore только по окончании драга, а не на каждый тик
                 var sliderV by remember { mutableStateOf<Float?>(null) }
-                Text("Шрифт стиха: ${(sliderV ?: fontV).toInt()}", style = MaterialTheme.typography.titleMedium)
+                Text("Шрифт стиха: ${(sliderV ?: fontV).toInt()}", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.coachAnchor("set.fonts"))
                 Slider(
                     sliderV ?: fontV, { sliderV = it }, valueRange = 12f..30f,
                     onValueChangeFinished = { sliderV?.let { vm.font(it) }; sliderV = null }
@@ -476,7 +535,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
                 }
                 Text("Громкость меняет шрифт открытого экрана чтения.", style = MaterialTheme.typography.bodySmall)
             }
-            item { Spacer(Modifier.height(12.dp)); Text("Книги по разделам", style = MaterialTheme.typography.titleMedium) }
+            item { Spacer(Modifier.height(12.dp)); Text("Книги по разделам", style = MaterialTheme.typography.titleMedium, modifier = Modifier.coachAnchor("set.sections")) }
             item {
                 Text("Выбери раздел для каждой книги. Пустые разделы скрыты.",
                     style = MaterialTheme.typography.bodySmall)
@@ -614,7 +673,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
             }
             item { Spacer(Modifier.height(12.dp)); Text("Заметки и бэкап", style = MaterialTheme.typography.titleMedium) }
             item {
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).coachAnchor("set.backup"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { exportNotes.launch("vedalibrary-notes.json") }, modifier = Modifier.weight(1f)) { Text("Экспорт") }
                     OutlinedButton(onClick = { importNotes.launch("application/json") }, modifier = Modifier.weight(1f)) { Text("Импорт") }
                 }
@@ -644,10 +703,10 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel(), updateVm: com.vedali
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onToggle: () -> Unit) {
+private fun SwitchRow(label: String, checked: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
     // Вертикальные отступы в 1.5 раза меньше (строки плотнее), текст по центру
     // кнопки, сам переключатель в 2 раза компактнее
-    Row(Modifier.fillMaxWidth().padding(vertical = 1.33.dp),
+    Row(modifier.fillMaxWidth().padding(vertical = 1.33.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))

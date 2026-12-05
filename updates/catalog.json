@@ -1,13 +1,13 @@
 {
   "catalogVersion": 1,
   "apk": {
-    "versionCode": 78,
-    "versionName": "1.3.30",
-    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.30/Guhyatama-1.3.30.apk",
-    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.30.apk",
-    "notes": "Что нового:\n- Добавлен тип книг BBH (Брихад-Бхагаватамрита): лекции Шьямакунды прабху с разбивкой на части → главы → лекции.\n- Лекции BBH: до 120k символов, ссылки «ББ», раздел 0, язык рус.\n- Жирный/курсив из Word сохраняется в тексте лекций.",
-    "size": 6157496,
-    "sha256": "9f34831003218b8837ce0d3a997c9c54073685a909b4fbbdf3c3349ef3ee269b"
+    "versionCode": 118,
+    "versionName": "1.3.70",
+    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.70/Guhyatama-1.3.70.apk",
+    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.70.apk",
+    "notes": "Что нового:\n- Интерактивный гид по всем функциям (coach-marks): тур по библиотеке, книге, главе, стиху, поиску, словарю, иллюстрациям и настройкам.\n- Подсказки показывают, куда нажимать и что делает каждый элемент; учтены тёмная тема, крупный шрифт и доступность (TalkBack).\n- Повтор тура: Настройки → «Обучение».",
+    "size": 6255804,
+    "sha256": "c452692006da6fe65f6bd924d7e055f0bc444b59c7277e0c6451170f125e2069"
   },
   "books": [
     {

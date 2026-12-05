@@ -49,6 +49,8 @@ import com.vedalibrary.app.ui.components.GbHtml
 import com.vedalibrary.app.ui.components.HtmlText
 import com.vedalibrary.app.ui.components.SynonymLine
 import com.vedalibrary.app.ui.components.VerseShare
+import com.vedalibrary.app.ui.coach.LocalCoachRegistry
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.util.ReadingFullscreen
 import com.vedalibrary.app.ui.util.VolumeFont
 import com.vedalibrary.app.ui.vm.VerseDetailViewModel
@@ -186,6 +188,23 @@ fun VerseDetailScreen(
             kotlinx.coroutines.delay(60)
         }
         scrollTargetKey = null
+    }
+    // Тур: прокрутка ленты к секции, на которую указывает шаг (текст/пословник/цитаты).
+    val coachReg = LocalCoachRegistry.current
+    DisposableEffect(coachReg, listState, lazyKeys, lectureBook) {
+        val targets = buildMap {
+            put("vd.text", if (lectureBook) "translation" else "text")
+            put("vd.synonyms", "synonyms")
+            put("vd.audio", "audio")
+            put("vd.refs", "related")
+        }
+        if (coachReg != null) targets.forEach { (anchor, section) ->
+            coachReg.registerScroll(anchor, {
+                val idx = lazyKeys.indexOf(section)
+                if (idx >= 0) modeScope.launch { runCatching { listState.scrollToItem(idx) } }
+            }, listState)
+        }
+        onDispose { targets.keys.forEach { coachReg?.removeScroll(it, listState) } }
     }
     LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
         if (!paged) vm.onScroll(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
@@ -334,7 +353,8 @@ fun VerseDetailScreen(
                             active = isFavorite,
                             style = MaterialTheme.typography.titleLarge,
                             iconSize = if (land) 15.dp else 26.dp,
-                            modifier = if (land) Modifier.size(26.dp) else Modifier,
+                            modifier = (if (land) Modifier.size(26.dp) else Modifier)
+                                .coachAnchor("vd.star"),
                             onToggle = { vm.toggleFavorite() }
                         )
                     }
@@ -344,7 +364,8 @@ fun VerseDetailScreen(
                         active = v != null && bm?.verseId == v?.id,
                         style = MaterialTheme.typography.titleLarge,
                         iconSize = if (land) 15.dp else 26.dp,
-                        modifier = if (land) Modifier.size(26.dp) else Modifier,
+                        modifier = (if (land) Modifier.size(26.dp) else Modifier)
+                            .coachAnchor("vd.bookmark"),
                         onSave = { vm.setBookmark() },
                         onRemove = { vm.removeBookmark() }
                     )
@@ -360,11 +381,14 @@ fun VerseDetailScreen(
                         }
                     }
                     if (land) {
-                        Box(Modifier.size(26.dp).clickable { findOpen = true }, contentAlignment = androidx.compose.ui.Alignment.Center) {
+                        Box(Modifier.size(26.dp).coachAnchor("vd.search").clickable { findOpen = true }, contentAlignment = androidx.compose.ui.Alignment.Center) {
                             Icon(Icons.Filled.Search, contentDescription = "Поиск по главе", modifier = Modifier.size(15.dp))
                         }
                     } else {
-                        IconButton(onClick = { findOpen = true }) {
+                        IconButton(
+                            onClick = { findOpen = true },
+                            modifier = Modifier.coachAnchor("vd.search")
+                        ) {
                             Icon(Icons.Filled.Search, contentDescription = "Поиск по главе", modifier = Modifier.size(26.dp))
                         }
                     }
@@ -396,7 +420,7 @@ fun VerseDetailScreen(
                     }
                     if (land) {
                         Box(
-                            Modifier.size(26.dp).clickable { togglePaged() },
+                            Modifier.size(26.dp).coachAnchor("vd.paged").clickable { togglePaged() },
                             contentAlignment = androidx.compose.ui.Alignment.Center
                         ) {
                             Icon(
@@ -408,7 +432,10 @@ fun VerseDetailScreen(
                             )
                         }
                     } else {
-                        IconButton(onClick = togglePaged) {
+                        IconButton(
+                            onClick = togglePaged,
+                            modifier = Modifier.coachAnchor("vd.paged")
+                        ) {
                             Icon(
                                 imageVector = if (paged) IconPagedBook else IconScrollList,
                                 contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
@@ -431,7 +458,7 @@ fun VerseDetailScreen(
                 Modifier.fillMaxWidth().padding(
                     horizontal = if (land) 2.dp else 8.dp,
                     vertical = if (land) 0.dp else 1.dp
-                ),
+                ).coachAnchor("vd.prevnext"),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 val prevColor = if (prevId != null) MaterialTheme.colorScheme.primary
@@ -706,7 +733,8 @@ fun VerseDetailScreen(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    TextButton(onClick = {
+                    TextButton(
+                        onClick = {
                         val a = audioSrc
                         if (playing) {
                             player.stop(); playing = false
@@ -735,7 +763,9 @@ fun VerseDetailScreen(
                                 }
                             }
                         }
-                    }) {
+                        },
+                        modifier = Modifier.coachAnchor("vd.audio")
+                    ) {
                         Text(
                             if (playing) "■ Стоп"
                             else if (audioSrc?.path != null) "▶ Слушать"
@@ -750,7 +780,7 @@ fun VerseDetailScreen(
                 val translitHtml = remember(verse.id, book?.language) {
                     if (book?.language == "rus") GbHtml.cyrillicTranslit(verse.text) else verse.text
                 }
-                HtmlText(translitHtml, Modifier.fillMaxWidth().padding(vertical = 8.dp), center = true, fontSizeSp = font, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onDoubleTap = { fullscreen = !fullscreen })
+                HtmlText(translitHtml, Modifier.fillMaxWidth().padding(vertical = 8.dp).coachAnchor("vd.text"), center = true, fontSizeSp = font, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onDoubleTap = { fullscreen = !fullscreen })
             }
             if (syn && !verse.synonyms.isNullOrBlank()) item(key = "synonyms") {
                 // Привязка лекции («ЧЧ 1.4.73-82») — кнопка перехода к первому стиху,
@@ -763,7 +793,7 @@ fun VerseDetailScreen(
                     // вместо неё одна строка-действие: к первому стиху лекции
                     val isLecture = lectureBook
                     Row(
-                        Modifier.fillMaxWidth().clickable {
+                        Modifier.fillMaxWidth().coachAnchor("vd.synonyms").clickable {
                             openRef(lecRef.code, lecRef.song, lecRef.ch, lecRef.txt)
                         }.padding(vertical = if (isLecture) 6.dp else 10.dp),
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
@@ -787,7 +817,7 @@ fun VerseDetailScreen(
                     val synLines = remember(verse.id) { GbHtml.synonymLines(verse.synonyms) }
                     // Раздел пословника: межстрочный шаг как в обычных строках
                     // (−20% к прежним 3dp+темовому lineHeight — просят плотнее)
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).coachAnchor("vd.synonyms")) {
                         synLines.forEach { line ->
                             SynonymLine(line, font - 1, onWordClick = { w -> onWord(w, book?.language ?: "eng", book?.id?.split("-")?.getOrNull(1) ?: "") }, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp), cyrillic = book?.language == "rus", highlight = hlActive)
                         }
@@ -802,7 +832,8 @@ fun VerseDetailScreen(
                     if (lectureBook) stripLeadingLectureHeader(h) else h
                 }
                 val proseBody = remember(book?.id) { VerseShare.isProseBook(book?.id) }
-                HtmlText(translationHtml, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = if (land) 0.dp else 2.dp), center = centerBlock && !proseBody, justify = justifyBlock, fontSizeSp = font, bold = !lectureBook && !proseBody, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onVerseRef = ::openRef,
+                HtmlText(translationHtml, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = if (land) 0.dp else 2.dp)
+                    .then(if (lectureBook) Modifier.coachAnchor("vd.text") else Modifier), center = centerBlock && !proseBody, justify = justifyBlock, fontSizeSp = font, bold = !lectureBook && !proseBody, onSaveNote = { vm.addNote(verse.id, it) }, onAsk = ::askIt, highlight = hlActive, onVerseRef = ::openRef,
                     refSong = lecCtx?.first, refCh = lecCtx?.second, refWork = lecCtx?.third, onDoubleTap = { fullscreen = !fullscreen })
             }
             if (pur && !verse.purport.isNullOrBlank()) item(key = "purport") {
@@ -1028,7 +1059,7 @@ private fun RelatedSections(vm: VerseDetailViewModel, onNavigate: (String) -> Un
     val out by vm.relatedOut.collectAsState(emptyList())
     val inc by vm.relatedIn.collectAsState(emptyList())
     if (out.isNotEmpty()) {
-        Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Card(Modifier.fillMaxWidth().padding(vertical = 6.dp).coachAnchor("vd.refs")) {
             Column(Modifier.padding(12.dp)) {
                 Text("Цитаты в этом стихе", style = MaterialTheme.typography.titleMedium)
                 out.forEach { r ->
@@ -1048,7 +1079,8 @@ private fun RelatedSections(vm: VerseDetailViewModel, onNavigate: (String) -> Un
         }
     }
     if (inc.isNotEmpty()) {
-        Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .then(if (out.isEmpty()) Modifier.coachAnchor("vd.refs") else Modifier)) {
             Column(Modifier.padding(12.dp)) {
                 Text("Где цитировался данный стих (${inc.size})", style = MaterialTheme.typography.titleMedium)
                 inc.take(20).forEach { r ->

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.vedalibrary.app.ui.components.BookmarkButton
 import com.vedalibrary.app.ui.components.JustifiedPreviewText
+import com.vedalibrary.app.ui.coach.coachAnchor
 import com.vedalibrary.app.ui.util.VolumeFont
 import com.vedalibrary.app.ui.vm.ChapterViewModel
 import kotlinx.coroutines.delay
@@ -316,9 +317,13 @@ fun ChapterScreen(
                             if (paged) vm.saveChapterBookmark(currentPage, 0)
                             else vm.saveChapterBookmark(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                         },
-                        onRemove = { vm.removeChapterBookmark() }
+                        onRemove = { vm.removeChapterBookmark() },
+                        modifier = Modifier.coachAnchor("ch.bookmark")
                     )
-                    IconButton(onClick = { findOpen = true }) {
+                    IconButton(
+                        onClick = { findOpen = true },
+                        modifier = Modifier.coachAnchor("ch.find")
+                    ) {
                         Icon(Icons.Filled.Search, contentDescription = "Поиск по главе",
                             modifier = Modifier.size(26.dp))
                     }
@@ -333,17 +338,20 @@ fun ChapterScreen(
                     // Переключатель постраничного/прокруточного режима (с сохранением позиции).
                     // Только проза: спискам стихов страница = стих не нужна.
                     if (isProse) {
-                        IconButton(onClick = {
-                            if (!paged) {
-                                val off = listState.firstVisibleItemScrollOffset
-                                pagedStart = off / pageHeightPx
-                                currentPage = pagedStart
-                                clipScope.launch { vm.settings.setPagedMode(true) }
-                            } else {
-                                pendingListPos = 0 to currentPage * pageHeightPx
-                                clipScope.launch { vm.settings.setPagedMode(false) }
-                            }
-                        }) {
+                        IconButton(
+                            onClick = {
+                                if (!paged) {
+                                    val off = listState.firstVisibleItemScrollOffset
+                                    pagedStart = off / pageHeightPx
+                                    currentPage = pagedStart
+                                    clipScope.launch { vm.settings.setPagedMode(true) }
+                                } else {
+                                    pendingListPos = 0 to currentPage * pageHeightPx
+                                    clipScope.launch { vm.settings.setPagedMode(false) }
+                                }
+                            },
+                            modifier = Modifier.coachAnchor("ch.paged")
+                        ) {
                             Icon(
                                 imageVector = if (paged) IconPagedBook else IconScrollList,
                                 contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
@@ -359,7 +367,8 @@ fun ChapterScreen(
     }, bottomBar = {
         // В постраничном и фулскрин-режимах стрелки скрываем
         if (!paged && !fullscreen) Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 1.dp)
+                .coachAnchor("ch.prevnext"),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             val prev = neighbors.first
@@ -472,7 +481,8 @@ fun ChapterScreen(
                 onCards = { vm.toCards(it) },
                 // Фулскрин по двойному тапу — только проза; у списков стихов
                 // двойной тап не должен ничего переключать.
-                onToggleFullscreen = if (isProse) toggleFullscreen else ({})
+                onToggleFullscreen = if (isProse) toggleFullscreen else ({}),
+                anchorKey = "ch.verse"
             )
         }
     }
@@ -825,7 +835,9 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
     onVerse: (String) -> Unit,
     onCopy: (String) -> Unit,
     onCards: (String) -> Unit,
-    onToggleFullscreen: () -> Unit
+    onToggleFullscreen: () -> Unit,
+    /** Якорь тура на первом стихе списка (глава). */
+    anchorKey: String? = null
 ) {
     items(verses, key = { it.row.id }) { item ->
         // Лекции целиком живут в translation (десятки КБ): в списке их нет вообще,
@@ -854,6 +866,10 @@ fun androidx.compose.foundation.lazy.LazyListScope.verseItems(
             // стили как у ListItem: headline = bodyLarge, supporting = bodyMedium
             Column(
                 Modifier.fillMaxWidth()
+                    .then(
+                        if (anchorKey != null && item.row.id == verses.firstOrNull()?.row?.id)
+                            Modifier.coachAnchor(anchorKey) else Modifier
+                    )
                     .combinedClickable(
                         onClick = { if (!isProse) onVerse(item.row.id) },
                         onLongClick = { showMenu = true },
