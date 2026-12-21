@@ -91,6 +91,8 @@ internal fun PagedHtml(
     onSaveNote: ((String) -> Unit)? = null,
     onAsk: ((String) -> Unit)? = null,
     headerContent: (@Composable () -> Unit)? = null,
+    /** Постоянная кнопка озвучки поверх страницы (не привязана к page 0). */
+    audioControl: (@Composable () -> Unit)? = null,
 ) {
     if (sections.isEmpty()) return
     val density = LocalDensity.current
@@ -248,6 +250,15 @@ internal fun PagedHtml(
                 style = MaterialTheme.typography.labelSmall,
                 color = onVar,
             )
+            // Озвучка доступна на любой странице, а не только на первой:
+            // в постраничном режиме текстовой кнопки из ленты нет.
+            if (audioControl != null) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                ) { audioControl() }
+            }
         }
     }
 }

@@ -109,6 +109,79 @@ fun VerseDetailScreen(
     val findFocus = remember { FocusRequester() }
     LaunchedEffect(findOpen) { if (findOpen) try { findFocus.requestFocus() } catch (_: Exception) { } }
     val hl = vm.highlight
+    // ── Аудио стиха ────────────────────────────────────────────────────────
+    // Плеер и состояние живут на уровне экрана, а не внутри item'а ленты:
+    // иначе прокрутка за экран убивала воспроизведение, а в постраничном
+    // режиме кнопки не было вообще. Теперь одна и та же кнопка доступна
+    // из шапки (лента), поверх страницы (PagedHtml) и в фуллскрине.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val player = remember { com.vedalibrary.app.ui.audio.VerseAudioPlayer(ctx) }
+    var playing by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { player.stop(); player.release() } }
+    LaunchedEffect(v?.id) { player.stop(); playing = false; findQ = ""; findIdx = 0 }
+    // Диалог TTS: нет движка/голоса — ведём устанавливать
+    var ttsDlg by remember(v?.id) { mutableStateOf<String?>(null) }
+    var ttsEngines by remember(v?.id) { mutableStateOf(emptyList<String>()) }
+    // Кнопка аудио нужна и книге без санскрита (BG-SS): без файла она
+    // объяснит, что пак не скачан, вместо полного отсутствия управления.
+    val showAudio = isVerseBook || audioSrc != null
+    // Аудиопак BG_Audio (book_type='BG') раздаётся книгам bg-* (BG, BG-SS, BG72).
+    val bgBook = remember(book?.id) { book?.id?.startsWith("gb-bg-", ignoreCase = true) == true }
+    fun toggleAudio() {
+        val a = audioSrc
+        if (a == null) {
+            val num = v?.number?.trim().orEmpty()
+            val msg = when {
+                bgBook && num.contains('-') ->
+                    "Объединённый стих $num: отдельной аудиозаписи нет. " +
+                        "Озвучка есть у отдельных стихов пака «Аудио: Бхагавад-гита» " +
+                        "(Настройки → Обновления → Книги и аудио)."
+                bgBook ->
+                    "Для этого стиха нет аудио. Проверьте пак «Аудио: Бхагавад-гита»: " +
+                        "Настройки → Обновления → Книги и аудио."
+                else -> "Для этого стиха нет аудио."
+            }
+            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        if (playing) {
+            player.stop(); playing = false
+        } else if (a.path != null) {
+            player.onDone = { playing = false }
+            player.playFile(a.path)
+            playing = true
+        } else if (a.ttsText != null) {
+            player.checkTts { st ->
+                when (st) {
+                    is com.vedalibrary.app.ui.audio.VerseAudioPlayer.TtsCheck.Ready -> {
+                        player.onDone = { playing = false }
+                        player.speak(a.ttsText)
+                        playing = true
+                    }
+                    is com.vedalibrary.app.ui.audio.VerseAudioPlayer.TtsCheck.NoEngine -> {
+                        ttsEngines = st.engines
+                        ttsDlg = "engine"
+                    }
+                    is com.vedalibrary.app.ui.audio.VerseAudioPlayer.TtsCheck.NoVoice -> {
+                        ttsEngines = st.engines
+                        ttsDlg = "voice"
+                    }
+                }
+            }
+        }
+    }
+    val audioControl: (@Composable () -> Unit)? = if (showAudio) {
+        {
+            VerseAudioButton(
+                playing = playing,
+                available = audioSrc != null,
+                onClick = { toggleAudio() },
+                modifier = Modifier.coachAnchor("vd.audio"),
+                filled = true
+            )
+        }
+    } else null
     // ── Режимы чтения: фулскрин + постранично (стихи с комментарием, лекции) ──
     val pagedOpt by vm.settings.pagedMode.collectAsState(initial = null)
     val paged = pagedOpt ?: false
@@ -369,6 +442,17 @@ fun VerseDetailScreen(
                         onSave = { vm.setBookmark() },
                         onRemove = { vm.removeBookmark() }
                     )
+                    // Аудио в шапке ленты. В постраничном режиме ту же кнопку
+                    // рисует PagedHtml поверх страницы, чтобы не дублировать.
+                    if (!paged && showAudio) {
+                        VerseAudioButton(
+                            playing = playing,
+                            available = audioSrc != null,
+                            onClick = { toggleAudio() },
+                            modifier = Modifier.coachAnchor("vd.audio"),
+                            compact = land
+                        )
+                    }
                     other?.let { (ov, ob) ->
                         if (land) {
                             Text(if (ob?.language == "rus") "RU" else "EN", fontSize = 11.sp,
@@ -481,18 +565,26 @@ fun VerseDetailScreen(
                 )
             }
             }
+        },
+        // В фуллскрине шапка скрыта: кнопка аудио остаётся плавающей.
+        floatingActionButton = {
+            if (fullscreen && !paged && showAudio) {
+                SmallFloatingActionButton(
+                    onClick = { toggleAudio() },
+                    modifier = Modifier.coachAnchor("vd.audio"),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (playing) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                ) {
+                    Icon(
+                        imageVector = if (playing) IconStopAudio else IconListen,
+                        contentDescription = if (playing) "Остановить озвучку" else "Слушать стих"
+                    )
+                }
+            }
         }
     ) { pad ->
         val verse = v
-        val scope = rememberCoroutineScope()
-        val ctx = androidx.compose.ui.platform.LocalContext.current
-        // Аудио живёт на уровне экрана, а НЕ в элементе списка: раньше прокрутка
-        // кнопки за экран роняла плеер release() посреди трека/TTS. Смена стиха —
-        // stop (и погасить «Слушать»), уход с экрана — stop + release
-        val player = remember { com.vedalibrary.app.ui.audio.VerseAudioPlayer(ctx) }
-        var playing by remember { mutableStateOf(false) }
-        DisposableEffect(Unit) { onDispose { player.stop(); player.release() } }
-        LaunchedEffect(verse?.id) { player.stop(); playing = false; findQ = ""; findIdx = 0 }
         // Кнопки громкости — размер шрифта стиха (только пока открыт этот экран)
         val volOwner = remember { Any() }
         DisposableEffect(Unit) {
@@ -532,9 +624,6 @@ fun VerseDetailScreen(
             val vv = verse ?: return
             onAskQuestion(vv.id, com.vedalibrary.app.ui.components.VerseShare.ref(book, vv), q)
         }
-        // Диалог TTS: нет движка/голоса — ведём устанавливать
-        var ttsDlg by remember(verse?.id) { mutableStateOf<String?>(null) }
-        var ttsEngines by remember(verse?.id) { mutableStateOf(emptyList<String>()) }
         // Подсветка из поиска (?hl=): секция совпадения + доводка, чтобы совпадение
         // оказалось в видимой части (длинные секции: top.item показывает только верх).
         // Ищем по отображаемому тексту (rus = кириллица после cyrillicTranslit/Terms).
@@ -706,6 +795,7 @@ fun VerseDetailScreen(
                         }
                     }
                 } else null,
+                audioControl = audioControl,
             )
         }
         else LazyColumn(
@@ -733,43 +823,19 @@ fun VerseDetailScreen(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    TextButton(
-                        onClick = {
-                        val a = audioSrc
-                        if (playing) {
-                            player.stop(); playing = false
-                        } else if (a != null) {
-                            if (a.path != null) {
-                                player.onDone = { playing = false }
-                                player.playFile(a.path)
-                                playing = true
-                            } else if (a.ttsText != null) {
-                                player.checkTts { st ->
-                                    when (st) {
-                                        is com.vedalibrary.app.ui.audio.VerseAudioPlayer.TtsCheck.Ready -> {
-                                            player.onDone = { playing = false }
-                                            player.speak(a.ttsText)
-                                            playing = true
-                                        }
-                                        is com.vedalibrary.app.ui.audio.VerseAudioPlayer.TtsCheck.NoEngine -> {
-                                            ttsEngines = st.engines
-                                            ttsDlg = "engine"
-                                        }
-                                        is com.vedalibrary.app.ui.audio.VerseAudioPlayer.TtsCheck.NoVoice -> {
-                                            ttsEngines = st.engines
-                                            ttsDlg = "voice"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        },
-                        modifier = Modifier.coachAnchor("vd.audio")
-                    ) {
+                    // Якорь vd.audio — на иконке в шапке/PagedHtml: она есть
+                    // в обоих режимах, а этот item виден только в ленте.
+                    TextButton(onClick = { toggleAudio() }) {
+                        Icon(
+                            imageVector = if (playing) IconStopAudio else IconListen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            if (playing) "■ Стоп"
-                            else if (audioSrc?.path != null) "▶ Слушать"
-                            else "▶ Слушать (TTS)"
+                            if (playing) "Стоп"
+                            else if (audioSrc?.path != null) "Слушать"
+                            else "Слушать (TTS)"
                         )
                     }
                 }
@@ -1035,6 +1101,53 @@ private fun openTtsSettings(ctx: Context) {
         try {
             ctx.startActivity(Intent(android.speech.tts.TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
         } catch (_: Exception) { }
+    }
+}
+
+/** Кнопка озвучки стиха: шапка ленты, страница PagedHtml и фуллскрин. */
+@Composable
+private fun VerseAudioButton(
+    playing: Boolean,
+    available: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    filled: Boolean = false
+) {
+    val tint = when {
+        playing -> MaterialTheme.colorScheme.primary
+        available -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    }
+    val desc = when {
+        playing -> "Остановить озвучку"
+        available -> "Слушать стих"
+        else -> "Аудио недоступно"
+    }
+    val icon: @Composable () -> Unit = {
+        Icon(
+            imageVector = if (playing) IconStopAudio else IconListen,
+            contentDescription = desc,
+            tint = tint,
+            modifier = Modifier.size(if (compact) 15.dp else 26.dp)
+        )
+    }
+    if (compact) {
+        Box(
+            modifier.size(26.dp).clickable { onClick() },
+            contentAlignment = androidx.compose.ui.Alignment.Center
+        ) { icon() }
+    } else if (filled) {
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            tonalElevation = 2.dp
+        ) {
+            IconButton(onClick = onClick) { icon() }
+        }
+    } else {
+        IconButton(onClick = onClick, modifier = modifier) { icon() }
     }
 }
 

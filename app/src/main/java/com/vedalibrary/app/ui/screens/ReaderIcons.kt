@@ -73,3 +73,69 @@ internal val IconScrollList: ImageVector by lazy {
         }
     }.build()
 }
+
+/** Озвучка стиха: динамик и звуковые волны. */
+internal val IconListen: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Listen",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val stroke = SolidColor(Color.Black)
+        path(
+            stroke = stroke,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Корпус динамика
+            moveTo(4f, 9.5f)
+            lineTo(7.5f, 9.5f)
+            lineTo(11.5f, 5.5f)
+            lineTo(11.5f, 18.5f)
+            lineTo(7.5f, 14.5f)
+            lineTo(4f, 14.5f)
+            close()
+            // Звуковые волны
+            moveTo(15f, 9f)
+            curveTo(16.2f, 10.2f, 16.2f, 13.8f, 15f, 15f)
+            moveTo(17.5f, 6.5f)
+            curveTo(20.2f, 9.2f, 20.2f, 14.8f, 17.5f, 17.5f)
+        }
+    }.build()
+}
+
+/** Остановить озвучку: динамик и крестик. */
+internal val IconStopAudio: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "StopAudio",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val stroke = SolidColor(Color.Black)
+        path(
+            stroke = stroke,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            // Корпус динамика
+            moveTo(4f, 9.5f)
+            lineTo(7.5f, 9.5f)
+            lineTo(11.5f, 5.5f)
+            lineTo(11.5f, 18.5f)
+            lineTo(7.5f, 14.5f)
+            lineTo(4f, 14.5f)
+            close()
+            // Крестик «стоп»
+            moveTo(14.5f, 9.5f)
+            lineTo(19.5f, 14.5f)
+            moveTo(19.5f, 9.5f)
+            lineTo(14.5f, 14.5f)
+        }
+    }.build()
+}

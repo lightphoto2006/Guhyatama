@@ -117,7 +117,7 @@ class CoachDataResolver @Inject constructor(
             verseId = verseId,
             hasProse = VerseShare.isProseBook(book.id),
             hasVerseBook = VerseShare.isVerseBook(book.id),
-            hasAudio = !GbHtml.plain(verse.sanskrit).isBlank(),
+            hasAudio = VerseShare.isVerseBook(book.id) || !GbHtml.plain(verse.sanskrit).isBlank(),
             hasParallel = parallel,
             hasSynonyms = !verse.synonyms.isNullOrBlank(),
             hasRefs = refs,
