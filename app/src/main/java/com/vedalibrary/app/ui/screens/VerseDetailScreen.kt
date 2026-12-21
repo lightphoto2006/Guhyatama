@@ -112,8 +112,8 @@ fun VerseDetailScreen(
     // ── Аудио стиха ────────────────────────────────────────────────────────
     // Плеер и состояние живут на уровне экрана, а не внутри item'а ленты:
     // иначе прокрутка за экран убивала воспроизведение, а в постраничном
-    // режиме кнопки не было вообще. Теперь одна и та же кнопка доступна
-    // из шапки (лента), поверх страницы (PagedHtml) и в фуллскрине.
+    // режиме кнопки не было вообще. Теперь одна и та же кнопка живёт в шапке
+    // (лента и постраничный режим) и в фуллскрине.
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val player = remember { com.vedalibrary.app.ui.audio.VerseAudioPlayer(ctx) }
@@ -171,17 +171,6 @@ fun VerseDetailScreen(
             }
         }
     }
-    val audioControl: (@Composable () -> Unit)? = if (showAudio) {
-        {
-            VerseAudioButton(
-                playing = playing,
-                available = audioSrc != null,
-                onClick = { toggleAudio() },
-                modifier = Modifier.coachAnchor("vd.audio"),
-                filled = true
-            )
-        }
-    } else null
     // ── Режимы чтения: фулскрин + постранично (стихи с комментарием, лекции) ──
     val pagedOpt by vm.settings.pagedMode.collectAsState(initial = null)
     val paged = pagedOpt ?: false
@@ -425,8 +414,8 @@ fun VerseDetailScreen(
                         FavoriteStarButton(
                             active = isFavorite,
                             style = MaterialTheme.typography.titleLarge,
-                            iconSize = if (land) 15.dp else 26.dp,
-                            modifier = (if (land) Modifier.size(26.dp) else Modifier)
+                            iconSize = if (land) 15.dp else 24.dp,
+                            modifier = (if (land) Modifier.size(26.dp) else Modifier.size(40.dp))
                                 .coachAnchor("vd.star"),
                             onToggle = { vm.toggleFavorite() }
                         )
@@ -436,33 +425,36 @@ fun VerseDetailScreen(
                     BookmarkButton(
                         active = v != null && bm?.verseId == v?.id,
                         style = MaterialTheme.typography.titleLarge,
-                        iconSize = if (land) 15.dp else 26.dp,
-                        modifier = (if (land) Modifier.size(26.dp) else Modifier)
+                        iconSize = if (land) 15.dp else 24.dp,
+                        modifier = (if (land) Modifier.size(26.dp) else Modifier.size(40.dp))
                             .coachAnchor("vd.bookmark"),
                         onSave = { vm.setBookmark() },
                         onRemove = { vm.removeBookmark() }
                     )
-                    // Аудио в шапке ленты. В постраничном режиме ту же кнопку
-                    // рисует PagedHtml поверх страницы, чтобы не дублировать.
-                    if (!paged && showAudio) {
+                    // Аудио — в общем ряду иконок в обоих режимах чтения
+                    // (раньше в постраничном висело поверх текста).
+                    if (showAudio) {
                         VerseAudioButton(
                             playing = playing,
                             available = audioSrc != null,
                             onClick = { toggleAudio() },
-                            modifier = Modifier.coachAnchor("vd.audio"),
+                            modifier = (if (land) Modifier else Modifier.size(40.dp))
+                                .coachAnchor("vd.audio"),
                             compact = land
                         )
                     }
                     other?.let { (ov, ob) ->
-                        if (land) {
-                            Text(if (ob?.language == "rus") "RU" else "EN", fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable { go(ov.id) }.padding(horizontal = 6.dp, vertical = 1.dp))
-                        } else {
-                            TextButton(onClick = { go(ov.id) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                                Text(if (ob?.language == "rus") "RU" else "EN", fontSize = 14.sp)
-                            }
-                        }
+                        Text(
+                            if (ob?.language == "rus") "RU" else "EN",
+                            fontSize = if (land) 11.sp else 13.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable(onClickLabel = "Открыть на другом языке") { go(ov.id) }
+                                .padding(
+                                    horizontal = 6.dp,
+                                    vertical = if (land) 1.dp else 10.dp
+                                )
+                        )
                     }
                     if (land) {
                         Box(Modifier.size(26.dp).coachAnchor("vd.search").clickable { findOpen = true }, contentAlignment = androidx.compose.ui.Alignment.Center) {
@@ -471,9 +463,9 @@ fun VerseDetailScreen(
                     } else {
                         IconButton(
                             onClick = { findOpen = true },
-                            modifier = Modifier.coachAnchor("vd.search")
+                            modifier = Modifier.size(40.dp).coachAnchor("vd.search")
                         ) {
-                            Icon(Icons.Filled.Search, contentDescription = "Поиск по главе", modifier = Modifier.size(26.dp))
+                            Icon(Icons.Filled.Search, contentDescription = "Поиск по главе", modifier = Modifier.size(24.dp))
                         }
                     }
                     // ⚙: тот же векторный значок и тот же размер, что у звезды —
@@ -483,11 +475,14 @@ fun VerseDetailScreen(
                             Icon(Icons.Filled.Settings, contentDescription = "Настройки", modifier = Modifier.size(15.dp))
                         }
                     } else {
-                        IconButton(onClick = onSettings) {
+                        IconButton(
+                            onClick = onSettings,
+                            modifier = Modifier.size(40.dp)
+                        ) {
                             Icon(
                                 Icons.Filled.Settings,
                                 contentDescription = "Настройки",
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
@@ -518,12 +513,12 @@ fun VerseDetailScreen(
                     } else {
                         IconButton(
                             onClick = togglePaged,
-                            modifier = Modifier.coachAnchor("vd.paged")
+                            modifier = Modifier.size(40.dp).coachAnchor("vd.paged")
                         ) {
                             Icon(
                                 imageVector = if (paged) IconPagedBook else IconScrollList,
                                 contentDescription = if (paged) "Постраничный режим" else "Режим прокрутки",
-                                modifier = Modifier.size(26.dp),
+                                modifier = Modifier.size(24.dp),
                                 tint = if (paged) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -568,7 +563,7 @@ fun VerseDetailScreen(
         },
         // В фуллскрине шапка скрыта: кнопка аудио остаётся плавающей.
         floatingActionButton = {
-            if (fullscreen && !paged && showAudio) {
+            if (fullscreen && showAudio) {
                 SmallFloatingActionButton(
                     onClick = { toggleAudio() },
                     modifier = Modifier.coachAnchor("vd.audio"),
@@ -795,7 +790,6 @@ fun VerseDetailScreen(
                         }
                     }
                 } else null,
-                audioControl = audioControl,
             )
         }
         else LazyColumn(
@@ -1104,15 +1098,14 @@ private fun openTtsSettings(ctx: Context) {
     }
 }
 
-/** Кнопка озвучки стиха: шапка ленты, страница PagedHtml и фуллскрин. */
+/** Кнопка озвучки стиха: шапка (лента и постраничный режим) и фуллскрин. */
 @Composable
 private fun VerseAudioButton(
     playing: Boolean,
     available: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false,
-    filled: Boolean = false
+    compact: Boolean = false
 ) {
     val tint = when {
         playing -> MaterialTheme.colorScheme.primary
@@ -1129,7 +1122,7 @@ private fun VerseAudioButton(
             imageVector = if (playing) IconStopAudio else IconListen,
             contentDescription = desc,
             tint = tint,
-            modifier = Modifier.size(if (compact) 15.dp else 26.dp)
+            modifier = Modifier.size(if (compact) 15.dp else 24.dp)
         )
     }
     if (compact) {
@@ -1137,15 +1130,6 @@ private fun VerseAudioButton(
             modifier.size(26.dp).clickable { onClick() },
             contentAlignment = androidx.compose.ui.Alignment.Center
         ) { icon() }
-    } else if (filled) {
-        Surface(
-            modifier = modifier,
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-            tonalElevation = 2.dp
-        ) {
-            IconButton(onClick = onClick) { icon() }
-        }
     } else {
         IconButton(onClick = onClick, modifier = modifier) { icon() }
     }
