@@ -77,6 +77,15 @@
         "file": "C:\\Users\\light\\AppData\\Local\\Temp\\Syamakunda_BBH_delta.db",
         "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833586970"
       }
+    },
+    "Syamakunda_MKB": {
+      "title": "Лекции по Мадхурья-Кадамбини",
+      "lang": "rus",
+      "file": "F:\\AI\\Development\\Guhyatama\\DB\\Syamakunda_MKB_v1.db",
+      "version": 1,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/950831310",
+      "notes": "Первая публикация: 54 лекции (№1–57, пропуски 46, 50, 55), 437 разделов. Каждая лекция — плитка в списке, внутри — плитки разделов с отформатированным текстом; есть обложка.",
+      "auth": "github"
     }
   },
   "audio": {

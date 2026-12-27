@@ -1,13 +1,13 @@
 {
   "catalogVersion": 1,
   "apk": {
-    "versionCode": 120,
-    "versionName": "1.3.72",
-    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.72/Guhyatama-1.3.72.apk",
-    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.72.apk",
-    "notes": "Что нового:\n- Озвучка стиха: иконка динамика теперь в общем ряду иконок шапки — и в ленте, и в постраничном режиме; больше не наезжает на текст.\n- Значки шапки экрана стиха компактнее (40dp, иконки 24dp) — ряд помещается в одну строку даже на узких экранах.\n- В ленте кнопка «Слушать» / «Слушать (TTS)» / «Стоп» с иконкой; для недоступного аудио показывается подсказка.\n- Объединённые стихи (например, 1.16–18): работает TTS, а для книги Шридхара Свами выводится пояснение.\n- Гид по функциям: шаг «Прослушать стих» привязан к иконке в шапке и доступен во всех книгах со стихами.",
+    "versionCode": 121,
+    "versionName": "1.3.73",
+    "url": "https://github.com/lightphoto2006/Guhyatama/releases/download/v1.3.73/Guhyatama-1.3.73.apk",
+    "file": "F:\\AI\\Development\\Guhyatama\\releases\\Guhyatama-1.3.73.apk",
+    "notes": "Что нового:\n- Новая книга «Лекции по Мадхурья-Кадамбини» (тип MKB): 54 лекции и 437 разделов, поддержка в библиотеке, ссылках вида МК 6.3.1 и поиске.\n- Настройки: локальный импорт .db с лекциями Шьямакунды (BBH/MKB) всегда определяется как русский.",
     "size": 6255800,
-    "sha256": "d22147435aecbf463c5d9523d70406ef6416fde159b2e49c92cd10270ef1d73b"
+    "sha256": "9ef73640e4b86bbfbfc519ac61860542f00f7b6b625c54837ca36bf04a4c1311"
   },
   "books": [
     {
@@ -172,9 +172,9 @@
       "lang": "rus",
       "auth": "github",
       "deltaFrom": 5,
-      "deltaUrl": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/833586970",
-      "deltaSize": 1392640,
-      "deltaSha": "5e1f77d3e275edfc8cd2dc35e22fb2eb3b262b7b785d90c8848e2eb5bd580bb6",
+      "deltaUrl": "",
+      "deltaSize": 0,
+      "deltaSha": "",
       "size": 3006464,
       "sha256": "03da49b451bbedf6327d9f591896548ccd51ea17b2814c280cfe544fefcb25ac",
       "fp": [
@@ -183,6 +183,25 @@
           "g": 1,
           "v": 43,
           "vg": 43
+        }
+      ]
+    },
+    {
+      "key": "Syamakunda_MKB",
+      "title": "Лекции по Мадхурья-Кадамбини",
+      "version": 1,
+      "url": "https://api.github.com/repos/lightphoto2006/Guhyatama-files/releases/assets/950831310",
+      "notes": "Первая публикация: 54 лекции (№1–57, пропуски 46, 50, 55), 437 разделов. Каждая лекция — плитка в списке, внутри — плитки разделов с отформатированным текстом; есть обложка.",
+      "lang": "rus",
+      "auth": "github",
+      "size": 3661824,
+      "sha256": "95b04483f0157c91f66e17e2b3146206db83d697289d1842e5a5bf4328428e90",
+      "fp": [
+        {
+          "t": "mkb",
+          "g": 1,
+          "v": 437,
+          "vg": 437
         }
       ]
     }
