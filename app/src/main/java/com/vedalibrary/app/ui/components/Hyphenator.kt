@@ -18,12 +18,49 @@ object Hyphenator {
     private fun isRuLetter(c: Char): Boolean = c in 'а'..'я' || c in 'А'..'Я' || c == 'ё' || c == 'Ё'
     private fun isEnLetter(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z'
 
+    data class BreakPoint(val offset: Int, val needsHyphen: Boolean)
+
+    private fun isBreakSeparator(c: Char): Boolean =
+        c == '-' || c == '\u2010' || c == '–' || c == '—'
+
     /** Индексы внутри [word], куда можно вставить SHY. */
     fun breakPoints(word: String): List<Int> {
         if (word.length < 5) return emptyList()
         if (word.all { isRuLetter(it) }) return breakRu(word)
         if (word.length >= 6 && word.all { isEnLetter(it) }) return breakEn(word)
         return emptyList()
+    }
+
+    /** Точки переноса для произвольного токена (включая кавычки, пунктуацию и
+     *  составные слова через дефис вроде «Бхакти-расамрита-синдху»,).
+     *  После существующего дефиса ставится перенос БЕЗ добавления второго дефиса;
+     *  внутри буквенных частей длиной ≥5 добавляются слоговые переносы с дефисом. */
+    fun tokenBreakPoints(token: String): List<BreakPoint> {
+        val n = token.length
+        if (n < 4) return emptyList()
+        val out = ArrayList<BreakPoint>()
+        var i = 0
+        while (i < n) {
+            if (token[i].isLetter()) {
+                val rStart = i
+                while (i < n && token[i].isLetter()) i++
+                val rEnd = i
+                val part = token.substring(rStart, rEnd)
+                for (bp in breakPoints(part)) {
+                    out.add(BreakPoint(rStart + bp, needsHyphen = true))
+                }
+                // Если сразу за словом (≥2 букв) идёт дефис/тире и за ним есть буква —
+                // разрешаем перенос сразу ПОСЛЕ разделителя без второго дефиса.
+                if (rEnd - rStart >= 2 && i < n && isBreakSeparator(token[i]) &&
+                    i + 1 < n && token[i + 1].isLetter()
+                ) {
+                    out.add(BreakPoint(i + 1, needsHyphen = false))
+                }
+            } else {
+                i++
+            }
+        }
+        return out
     }
 
     private fun breakRu(w: String): List<Int> {

@@ -590,17 +590,18 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
-    /** Расставляет переносы слов по слогам (Hyphenator) под точную ширину [availW],
-     *  заменяя выбранную точку переноса на «- » (дефис + пробел), чтобы StaticLayout
-     *  разбивал строку именно там и дорисовывал дефис. */
+    private data class WrapBreak(val offset: Int, val needsHyphen: Boolean)
+
+    /** Расставляет переносы слов (по существующим дефисам и по слогам через Hyphenator)
+     *  под точную ширину [availW], вставляя «\n» после готового дефиса и «-\n» в
+     *  слоговой точке переноса, чтобы StaticLayout разбивал строку именно там. */
     private fun wrapWithHyphens(src: CharSequence, availW: Float): CharSequence {
         val ssb = android.text.SpannableStringBuilder(src)
         val n = ssb.length
-        if (n < 5) return ssb
+        if (n < 4) return ssb
+        val limitW = (availW - 0.5f).coerceAtLeast(1f)
         val spaceW = paint.measureText(" ")
-        val hyphenW = paint.measureText("-")
-        val tp = paint
-        val replacements = ArrayList<Int>() // позиции внутри src, куда вставить "- "
+        val replacements = ArrayList<WrapBreak>() // позиции внутри src, строго по возрастанию
 
         var pos = 0
         while (pos < n) {
@@ -618,37 +619,64 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
                 while (i < paraEnd && ssb[i] != ' ') i++
                 val wEnd = i
 
-                val wordW = measureSpanWord(ssb, wStart, wEnd, tp)
-                val needSpace = if (wordsOnLine > 0) spaceW else 0f
-                if (lineW + needSpace + wordW <= availW) {
-                    lineW += needSpace + wordW
-                    wordsOnLine++
-                } else {
-                    // Пробуем разбить слово по слогам
-                    val wordStr = ssb.subSequence(wStart, wEnd).toString()
-                    val bps = hyphenBreakPointsForToken(wordStr)
-                    var brokeAt = -1
-                    for (bp in bps.reversed()) {
-                        val prefixW = measureSpanWord(ssb, wStart, wStart + bp, tp)
-                        if (lineW + needSpace + prefixW + hyphenW <= availW) {
-                            brokeAt = wStart + bp
+                val wordStr = ssb.subSequence(wStart, wEnd).toString()
+                val allBps = Hyphenator.tokenBreakPoints(wordStr)
+                var bpIdx = 0
+                var segStart = wStart
+                while (segStart < wEnd) {
+                    val remW = measureStyledRange(ssb, segStart, wEnd)
+                    val needSpace = if (wordsOnLine > 0) spaceW else 0f
+                    if (lineW + needSpace + remW <= limitW) {
+                        lineW += needSpace + remW
+                        wordsOnLine++
+                        break
+                    }
+                    // Пропускаем уже пройденные точки переноса
+                    while (bpIdx < allBps.size && wStart + allBps[bpIdx].offset <= segStart) bpIdx++
+                    // Выбираем самую правую точку переноса, которая влезает в строку
+                    var chosen: Hyphenator.BreakPoint? = null
+                    var chosenIdx = -1
+                    for (k in allBps.lastIndex downTo bpIdx) {
+                        val bp = allBps[k]
+                        val off = wStart + bp.offset
+                        if (off >= wEnd) continue
+                        val prefixW = measureStyledRange(ssb, segStart, off)
+                        val extraHyphenW = if (bp.needsHyphen) {
+                            wordPaint(ssb, (off - 1).coerceAtLeast(segStart), off).measureText("-")
+                        } else 0f
+                        if (lineW + needSpace + prefixW + extraHyphenW <= limitW) {
+                            chosen = bp
+                            chosenIdx = k
                             break
                         }
                     }
-                    if (brokeAt > wStart) {
-                        replacements.add(brokeAt)
-                        // Остаток слова переходит на новую строку
-                        val remW = measureSpanWord(ssb, brokeAt, wEnd, tp)
+                    if (chosen != null) {
+                        val off = wStart + chosen.offset
+                        replacements.add(WrapBreak(off, chosen.needsHyphen))
+                        segStart = off
+                        bpIdx = chosenIdx + 1
+                        lineW = 0f
+                        wordsOnLine = 0
+                    } else if (wordsOnLine > 0) {
+                        // Переносим остаток слова на новую строку и пробуем снова
+                        // (если он шире всей строки — разобьётся на следующей итерации).
+                        lineW = 0f
+                        wordsOnLine = 0
+                    } else if (bpIdx < allBps.size && wStart + allBps[bpIdx].offset < wEnd) {
+                        // Даже первый слог шире строки: всё равно ставим перенос,
+                        // чтобы StaticLayout не резал слово без дефиса.
+                        val bp = allBps[bpIdx]
+                        val off = wStart + bp.offset
+                        replacements.add(WrapBreak(off, bp.needsHyphen))
+                        segStart = off
+                        bpIdx++
+                        lineW = 0f
+                        wordsOnLine = 0
+                    } else {
+                        // Неразрывный кусок шире всей строки — оставляем как есть.
                         lineW = remW
                         wordsOnLine = 1
-                    } else if (wordsOnLine == 0) {
-                        // Слово шире всей строки и не бьётся — оставляем как есть
-                        lineW = wordW
-                        wordsOnLine = 1
-                    } else {
-                        // Переносим слово целиком на новую строку
-                        lineW = wordW
-                        wordsOnLine = 1
+                        break
                     }
                 }
             }
@@ -658,39 +686,61 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
         val set = softWrapNewlines ?: HashSet<Int>().also { softWrapNewlines = it }
         set.clear()
         if (replacements.isEmpty()) return ssb
-        // Вставляем "-\n", чтобы StaticLayout гарантированно переносил строку
-        // (иначе «распоз- нать» могло остаться на одной строке). Индекс '\n'
-        // запоминаем в softWrapNewlines, чтобы lineSegs всё равно оправлял строку.
+        // Вставляем "-\n" (слоговой перенос) или "\n" (после готового дефиса), чтобы
+        // StaticLayout гарантированно переносил строку. Индекс '\n' запоминаем в
+        // softWrapNewlines, чтобы lineSegs всё равно оправлял строку.
         for (k in replacements.indices.reversed()) {
-            ssb.insert(replacements[k], "-\n")
+            val br = replacements[k]
+            ssb.insert(br.offset, if (br.needsHyphen) "-\n" else "\n")
         }
         // Пересчитываем финальные индексы вставленных '\n' после всех сдвигов
         var shift = 0
-        for (origPos in replacements) {
-            // origPos + shift = позиция '-'; '\n' стоит на +1
-            set.add(origPos + shift + 1)
-            shift += 2
+        for (br in replacements) {
+            val insLen = if (br.needsHyphen) 2 else 1
+            set.add(br.offset + shift + insLen - 1)
+            shift += insLen
         }
         return ssb
     }
 
-    private fun measureSpanWord(sp: android.text.Spanned, s: Int, e: Int, fallback: android.text.TextPaint): Float {
-        val tp = wordPaint(sp, s, e)
-        return tp.measureText(sp, s, e)
+    /** Измеряет ширину диапазона [s, e) по стилевым прогонам (сохраняя разницу
+     *  между обычным и курсивным/жирным шрифтом внутри одного слова). */
+    private fun measureStyledRange(sp: android.text.Spanned, s: Int, e: Int): Float {
+        if (e <= s) return 0f
+        var total = 0f
+        var p = s
+        while (p < e) {
+            val next = sp.nextSpanTransition(p, e, android.text.style.CharacterStyle::class.java)
+                .coerceIn(p + 1, e)
+            total += wordPaint(sp, p, next).measureText(sp, p, next)
+            p = next
+        }
+        return total
     }
 
-    /** Точки переноса для токена (учитывает возможную пунктуацию по краям, напр. «возможно,»). */
-    private fun hyphenBreakPointsForToken(token: String): List<Int> {
-        var s = 0
-        var e = token.length
-        while (s < e && !token[s].isLetter()) s++
-        while (e > s && !token[e - 1].isLetter()) e--
-        if (e - s < 5) return emptyList()
-        val core = token.substring(s, e)
-        return Hyphenator.breakPoints(core).map { s + it }
+    /** Рисует диапазон [s, e) по стилевым прогонам, чтобы слова вроде
+     *  «<i>Бхакти</i>-расамрита-синдху» не превращались целиком в курсив. */
+    private fun drawStyledRange(
+        canvas: android.graphics.Canvas,
+        sp: android.text.Spanned,
+        s: Int,
+        e: Int,
+        x0: Float,
+        baseline: Float
+    ) {
+        var rx = x0
+        var p = s
+        while (p < e) {
+            val next = sp.nextSpanTransition(p, e, android.text.style.CharacterStyle::class.java)
+                .coerceIn(p + 1, e)
+            val tp = wordPaint(sp, p, next)
+            canvas.drawText(sp, p, next, rx, baseline, tp)
+            rx += tp.measureText(sp, p, next)
+            p = next
+        }
     }
 
-    /** Одно слово строки с уже применёнными span-ами (подсветка, ссылки, курсив). */
+    /** Одно слово/прогон строки с уже применёнными span-ами (подсветка, ссылки, курсив). */
     private fun wordPaint(sp: android.text.Spanned, s: Int, e: Int): android.text.TextPaint {
         val tp = android.text.TextPaint(paint)
         for (cs in sp.getSpans(s, e, android.text.style.CharacterStyle::class.java)) {
@@ -746,12 +796,15 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
         var inkW = spaceW * (ranges.size - 1)
         for (i in ranges.indices) {
             val (s, e) = ranges[i]
-            val tp = wordPaint(sp, s, e)
             val endsShy = (i == ranges.lastIndex && e > s && sp[e - 1] == '\u00AD')
             hasSoftHyphen[i] = endsShy
             // Мягкий дефис в конце строки StaticLayout рисует как «-»
-            val w = tp.measureText(sp, s, if (endsShy) e - 1 else e) +
-                if (endsShy) tp.measureText("-") else 0f
+            val w = if (endsShy) {
+                measureStyledRange(sp, s, e - 1) +
+                    wordPaint(sp, (e - 2).coerceAtLeast(s), e - 1).measureText("-")
+            } else {
+                measureStyledRange(sp, s, e)
+            }
             wordW[i] = w
             inkW += w
         }
@@ -906,13 +959,13 @@ internal class JustifyTextView(ctx: android.content.Context) : android.widget.Te
                 canvas.drawRect(from.x0, top, to.x1, bottom, bp)
             }
             for (sg in segs) {
-                val tp = wordPaint(sp, sg.s, sg.e)
                 if (sg.trailingHyphen && sg.e > sg.s) {
-                    canvas.drawText(sp, sg.s, sg.e - 1, sg.x0, baseline, tp)
-                    val hw = tp.measureText("-")
-                    canvas.drawText("-", sg.x1 - hw, baseline, tp)
+                    drawStyledRange(canvas, sp, sg.s, sg.e - 1, sg.x0, baseline)
+                    val htp = wordPaint(sp, (sg.e - 2).coerceAtLeast(sg.s), sg.e - 1)
+                    val hw = htp.measureText("-")
+                    canvas.drawText("-", sg.x1 - hw, baseline, htp)
                 } else {
-                    canvas.drawText(sp, sg.s, sg.e, sg.x0, baseline, tp)
+                    drawStyledRange(canvas, sp, sg.s, sg.e, sg.x0, baseline)
                 }
             }
         }
