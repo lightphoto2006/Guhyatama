@@ -268,8 +268,13 @@ def read_docx_paragraphs(path):
         ps = p.find("w:pPr/w:pStyle", ns)
         if ps is not None:
             v = ps.get("{%s}val" % W_NS, "")
-            if v.lower().startswith("heading"):
+            vl = v.lower()
+            if vl.startswith("heading"):
                 style = "Heading" + v[len("heading"):]
+            elif vl == "title":
+                # Word «Заголовок» (Title): нужен режиму МК (разделы в файлах 52/54/57).
+                # Старые режимы этот стиль просто пропускают как обычный текст.
+                style = "Title"
         # сегменты (текст, жирный, курсив); соседние одинаковые склеиваем
         segs = []
         for r in p.iter(w + "r"):
@@ -1316,6 +1321,227 @@ def build_lectures_book(spec_path, out_path, force=False):
         dst.close()
 
 
+# ------------------------------------------------- режим «Лекции по МК» ------
+# Папка транскриптов «Мадхурья-кадамбини» = ОДНА книга:
+#   файл «N. ...docx» -> песня «Лекция №N-<тема>» (54 лекции, номера не подряд);
+#   Heading 1 (в файлах 52/54/57 — последующие Title) -> главы/плитки лекции;
+#   тело главы -> единственный текст (chapter -> 1 text), тап по плитке открывает его сразу.
+# Внутри только проза: курсив (<i>) сохраняем, жирный (<b>) снимаем; без пословника/стихов.
+MK_TYPE = "MKB"
+MK_TITLE = "Лекции по Мадхурья-Кадамбини"
+MK_AUTHOR = "Шьямакунда прабху"
+MK_TOPIC_RES = (
+    re.compile(r"^(?:«|\")?\s*Мадхурья[-\s]+кадамбини\s*(?:»|\")?\s*(?:\([^)]*\))?\s*"
+               r"(?:[—–\-:.,]\s*|\s+)(.+)$", re.I),
+    re.compile(r"^(?:«|\")?\s*Бхакти[-\s]+расамрита(?:[-\s]+синдху)?\s*(?:»|\")?\s*"
+               r"(?:\([^)]*\))?\s*(?:[—–\-:.,]\s*|\s+)(.+)$", re.I),
+    re.compile(r"^Вишванатха\s+Чакраварти\s+Тхакур\s*[—–\-:.]\s*(.+)$", re.I),
+)
+MK_SERVICE_RE = re.compile(r"армян|перевод", re.I)
+MK_WORK_ONLY_RE = re.compile(
+    r"^(?:«|\")?\s*(?:мадхурья[-\s]+кадамбини|бхакти[-\s]+расамрита(?:[-\s]+синдху)?|"
+    r"вишванатха\s+чакраварти\s+тхакур)\s*(?:»|\")?$", re.I)
+
+
+def mk_topic_from_filename(filename):
+    """Тема из имени файла (запасной путь): без номера, «на армянском языке», служебных префиксов."""
+    s = os.path.basename(filename or "")
+    s = re.sub(r"\.(?:docx?|txt)$", "", s, flags=re.I)
+    s = re.sub(r"^\s*\d+[.\s]+", "", s)
+    s = re.sub(r"\([^)]*армян[^)]*\)", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:на|с)\s+армянского(?:\s+языка)?\b", " ", s, flags=re.I)
+    s = re.sub(r"\s+", " ", s).strip()
+    parts = [p.strip() for p in re.split(r"\s+[—–]\s+|\s+-\s+", s) if p.strip()]
+    for p in reversed(parts):
+        p = p.strip(" _—–-:.,")
+        if p and not MK_WORK_ONLY_RE.match(p) and not MK_SERVICE_RE.search(p):
+            return p.replace("_", ": ")
+    return ""
+
+
+def mk_topic(raw_title, filename=""):
+    """Тема лекции из Title-абзаца docx (имя произведения/автор/пометки — долой)."""
+    t = re.sub(r"\s+", " ", strip_marks(raw_title or "")).strip()
+    for pat in MK_TOPIC_RES:
+        m = pat.match(t)
+        if m and m.group(1).strip():
+            t = m.group(1).strip()
+            break
+    t = t.strip(" —–-:.,;")
+    if not t or MK_WORK_ONLY_RE.match(t) or MK_SERVICE_RE.search(t):
+        t = mk_topic_from_filename(filename)
+    t = re.sub(r"\s+", " ", t).strip()
+    if t:
+        t = t[0].upper() + t[1:]
+    return t or "Тема лекции"
+
+
+def parse_mk_docx(path, num):
+    """Один docx -> {num, topic, songname, sections: [(title, [(kind, text)])]}.
+    kind: 'p' — обычный абзац (в т.ч. preamble), 'h2' — подзаголовок внутри главы."""
+    paras = read_docx_paragraphs(path)
+    title_idx = next((i for i, (st, t) in enumerate(paras)
+                      if st == "Title" and strip_marks(t).strip()), None)
+    if title_idx is None:
+        title_idx = next((i for i, (st, t) in enumerate(paras)
+                          if strip_marks(t).strip()), -1)
+    raw_title = paras[title_idx][1] if 0 <= title_idx < len(paras) else ""
+    topic = mk_topic(raw_title, os.path.basename(path))
+    sections = []   # [[title, [(kind, text)]]]
+    pre = []        # до первого Heading 1 / Title
+    cur = None
+    for i, (st, t) in enumerate(paras):
+        if i == title_idx:
+            continue
+        if not strip_marks(t).strip():
+            continue
+        if st in ("Heading1", "Title"):
+            sections.append([strip_marks(t).strip(), []])
+            cur = sections[-1][1]
+            continue
+        (cur if cur is not None else pre).append(("h2" if st == "Heading2" else "p", t))
+    if sections:
+        # вступление/мантры до первого раздела не теряем — в начало первой главы
+        sections[0][1][:0] = pre
+    else:
+        sections = [[topic, pre]]
+    return {"num": num, "topic": topic,
+            "songname": "Лекция №%d-%s" % (num, topic),
+            "sections": sections}
+
+
+def mk_html_body(chapter_title, items):
+    """Тело раздела: строка-заголовок раздела + абзацы; <i> сохраняем, <b> снимаем."""
+    out = ["<p>%s</p>" % html.escape(re.sub(r"\s+", " ", chapter_title).strip())]
+    for kind, text in items:
+        t = re.sub(r"\s+", " ", text or "").strip()
+        if not strip_marks(t).strip():
+            continue
+        if kind == "h2":
+            out.append("<p><i>%s</i></p>" % html.escape(strip_marks(t).strip()))
+        else:
+            t = re.sub(r"</?b>", "", t)   # жирный — не для прозаической лекции
+            if strip_marks(t).strip():
+                out.append("<p>%s</p>" % escape_keep_marks(t))
+    return "\n".join(out)
+
+
+def scan_mk_folder(folder):
+    """[(num, path)] файлов «N. ...docx» в папке (без _originals), по номеру."""
+    if not os.path.isdir(folder):
+        raise ValueError("нет папки: %s" % folder)
+    out = []
+    for fn in os.listdir(folder):
+        if not fn.lower().endswith((".docx", ".doc")) or fn.startswith("~"):
+            continue
+        m = re.match(r"^(\d+)[.\s]", fn)
+        if not m:
+            continue
+        out.append((int(m.group(1)), os.path.join(folder, fn)))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def build_mk_book(folder, out_path, force=False, cover_file=None,
+                  title=MK_TITLE, author=MK_AUTHOR):
+    """Собрать книгу «Лекции по Мадхурья-Кадамбини» из папки обработанных docx -> .db."""
+    if os.path.exists(out_path) and not force:
+        return "OUT уже есть: %s (добавь --force)" % out_path
+    if os.path.exists(out_path):
+        os.remove(out_path)
+    srcs = scan_mk_folder(folder)
+    if not srcs:
+        return "Нет docx с номерами «N. ...» в папке: %s" % folder
+    nums = [n for n, _ in srcs]
+    dup = sorted({n for n in nums if nums.count(n) > 1})
+    if dup:
+        return "Дублируются номера лекций: %s" % ", ".join(map(str, dup))
+    lectures = [parse_mk_docx(p, n) for n, p in srcs]
+
+    dst = sqlite3.connect(out_path)
+    report = []
+    try:
+        dst.execute("CREATE TABLE books(_id INTEGER PRIMARY KEY, sort INTEGER, author TEXT,"
+                    " title TEXT, desc TEXT, type TEXT, levels INTEGER, hasSanskrit INTEGER,"
+                    " hasPurport INTEGER, hasColorStructure INTEGER, isSongBook INTEGER,"
+                    " text_size INTEGER, purport_size INTEGER, text_begin_raw TEXT,"
+                    " text_end_raw TEXT, web_abbrev TEXT, compare_code TEXT, issue TEXT, isSimple INTEGER)")
+        dst.execute("CREATE TABLE chapters(_id INTEGER PRIMARY KEY, book_id INTEGER,"
+                    " song TEXT, number INTEGER, title TEXT)")
+        dst.execute("CREATE TABLE songs(book_id INTEGER, song TEXT, songname TEXT, sort INTEGER)")
+        dst.execute("CREATE TABLE textnums(_id INTEGER PRIMARY KEY, book_id INTEGER, song TEXT,"
+                    " ch_no TEXT, txt_no TEXT, preview TEXT, url TEXT)")
+        dst.execute("CREATE TABLE texts(_id INTEGER PRIMARY KEY, sanskrit TEXT, translit TEXT,"
+                    " translit_srch TEXT, transl1 TEXT, transl2 TEXT, comment TEXT)")
+        # пустая image_nums: старые версии приложения без неё не доходили до covers
+        dst.execute("CREATE TABLE IF NOT EXISTS image_nums(bid INTEGER, sid TEXT, cid TEXT,"
+                    " tnum TEXT, text_id INTEGER, image_id TEXT, type TEXT, desc TEXT, kind TEXT)")
+        dst.execute("INSERT INTO books(_id, author, title, type) VALUES (1,?,?,?)",
+                    (author, title, MK_TYPE))
+
+        nch = ntn = 0
+        max_body = 0
+        for lec in lectures:
+            num = lec["num"]
+            song = str(num)
+            songname = lec["songname"]
+            dst.execute("INSERT INTO songs(book_id, song, songname) VALUES (1,?,?)",
+                        (song, songname))
+            for sec_idx, (sec_title, items) in enumerate(lec["sections"], 1):
+                nch += 1
+                ntn += 1
+                dst.execute("INSERT INTO chapters(_id, book_id, song, number, title)"
+                            " VALUES (?,?,?,?,?)", (nch, 1, song, sec_idx, sec_title))
+                body = mk_html_body(sec_title, items)
+                max_body = max(max_body, len(body))
+                preview = ("%s — %s" % (songname, sec_title))[:500]
+                dst.execute("INSERT INTO textnums(_id, book_id, song, ch_no, txt_no, preview)"
+                            " VALUES (?,?,?,?,?,?)", (ntn, 1, song, str(sec_idx), "1", preview))
+                dst.execute("INSERT INTO texts(_id, translit, transl2) VALUES (?,?,?)",
+                            (ntn, songname[:2000], body[:120000]))
+
+        cov_note = "нет cover_file"
+        if cover_file:
+            cbytes, fmt = read_cover_file(cover_file)
+            ciid = "COVER_" + MK_TYPE
+            dst.execute("CREATE TABLE IF NOT EXISTS images(image_id TEXT PRIMARY KEY, content BLOB)")
+            dst.execute("CREATE TABLE IF NOT EXISTS covers(book_id INTEGER, image_id TEXT)")
+            dst.execute("INSERT OR IGNORE INTO images(image_id, content) VALUES (?,?)",
+                        (ciid, cbytes))
+            dst.execute("INSERT INTO covers(book_id, image_id) VALUES (1,?)", (ciid,))
+            cov_note = "%s (%s, %d КБ)" % (os.path.basename(cover_file), fmt, len(cbytes) // 1024)
+        dst.commit()
+        try:
+            integrity = dst.execute("PRAGMA integrity_check").fetchone()[0]
+        except Exception as e:
+            integrity = "ОШИБКА %s" % e
+        report = [
+            "Книга '%s' [%s]: лекций (songs) %d, глав (chapters) %d, текстов %d"
+            % (title, MK_TYPE, len(lectures), nch, ntn),
+            "  диапазон номеров лекций: %d..%d (пропуски: %s)" % (
+                min(nums), max(nums),
+                ", ".join(str(n) for n in range(min(nums), max(nums) + 1) if n not in set(nums)) or "нет"),
+            "  макс. длина тела раздела: %d симв. (лимит 120000)" % max_body,
+            "  обложка: %s" % cov_note,
+            "integrity: %s" % integrity,
+        ]
+        return "\n".join(report)
+    finally:
+        dst.close()
+
+
+def cmd_mk_scan(folder):
+    """Проверка разбора папки МК до сборки: лекции, темы, число разделов."""
+    out = []
+    for num, path in scan_mk_folder(folder):
+        lec = parse_mk_docx(path, num)
+        out.append("%3d | %s | разделов: %d" % (num, lec["songname"], len(lec["sections"])))
+        for i, (st, items) in enumerate(lec["sections"], 1):
+            words = sum(len(strip_marks(t).split()) for _, t in items)
+            out.append("      %d. %s (%d слов)" % (i, st, words))
+    return "\n".join(out)
+
+
 def cmd_scan(d):
     """Папка/файл -> как лекции разложатся (песнь/глава/тексты), сортировка как в сборке."""
     if os.path.isdir(d):
@@ -1351,7 +1577,7 @@ SPEC_EXAMPLE = """{
 
 
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ("inspect", "scan", "build", "spec"):
+    if len(argv) < 3 or argv[1] not in ("inspect", "scan", "build", "spec", "mk", "scan-mk"):
         print(__doc__)
         print(SPEC_EXAMPLE)
         return 1
@@ -1363,6 +1589,26 @@ def main(argv):
         return 0
     if argv[1] == "scan":
         print(cmd_scan(argv[2]))
+        return 0
+    if argv[1] == "scan-mk":
+        print(cmd_mk_scan(argv[2]))
+        return 0
+    if argv[1] == "mk":
+        args = argv[2:]
+        force = "--force" in args
+        cover = None
+        if "--cover" in args:
+            i = args.index("--cover")
+            if i + 1 >= len(args):
+                print("Нужно: mk ПАПКА OUT.db [--cover IMG] [--force]")
+                return 1
+            cover = args[i + 1]
+            del args[i:i + 2]
+        pos = [a for a in args if not a.startswith("--")]
+        if len(pos) != 2:
+            print("Нужно: mk ПАПКА OUT.db [--cover IMG] [--force]")
+            return 1
+        print(build_mk_book(pos[0], pos[1], force=force, cover_file=cover))
         return 0
     if argv[1] == "build":
         force = "--force" in argv

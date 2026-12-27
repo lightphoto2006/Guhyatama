@@ -24,9 +24,14 @@ cd tools\lectures
 py lectures_build.py scan "папка-с-лекциями"
 py lectures_build.py build lectures.json lectures_clean.db --force
 py lectures_build.py spec   :: пример спеки
+:: папка обработанных docx «N. ...» -> книга «Лекции по Мадхурья-Кадамбини» (MKB)
+py lectures_build.py scan-mk "папка"
+py lectures_build.py mk "папка" OUT.db --cover cover.jpg --force
 ```
 
 `scan` — проверка разбора без записи (как разложатся файлы + что уйдёт в «Разное»).
+`scan-mk` — проверка разбора папки МК (темы, разделы, число слов).
+`mk` — сборка книги МК из папки готовых `.docx` вида `N. ....docx`.
 `inspect file.docx` — старый режим «файл = книга» (маркеры КНИГА/… внутри, для совместимости).
 
 Окно в `dbcomposer` (`py gui.py` → кнопка «📖 Лекции DOCX»): та же сборка мышью —
@@ -95,3 +100,29 @@ py lectures_build.py spec   :: пример спеки
 
 Раскладку делает `assign_bbh_structure()` (вызывается из `scan_lectures` и GUI),
 разбор имени — `parse_bbh_filename()`, заголовок — `make_title()`.
+
+## Лекции по Мадхурья-Кадамбини (MKB): лекция → разделы
+
+Исходник — папка уже отформатированных `.docx` вида `N. <тема>.docx` (номер лекции
+в начале имени; без `_originals/`). Один файл = одна лекция:
+
+- **Лекция** (`songs`): `songname` = `Лекция №N-<тема>`; тема берётся из первого
+  абзаца стиля `Title` (служебные слова «армян…», «перевод», название произведения
+  и автор отбрасываются; fallback — имя файла). `songs.song` = N.
+- **Разделы файла** (`chapters`): все `Heading1` и последующие `Title` (файлы 52/54/57
+  без `Heading1` — только `Title`). `chapters.number` = 1..n. Преамбула до первого
+  раздела приклеивается в начало первой главы.
+- `Heading2` → подзаголовок курсивом `<p><i>…</i></p>` внутри тела.
+- **Текст раздела** (`texts.transl2`) = `<p>заголовок раздела</p>` + абзацы; `<i>`
+  сохраняется, `<b>` снимается (в лекциях жирный не нужен). Одна глава = ровно один
+  текст (`txt_no=1`), поэтому тап по плитке сразу открывает экран чтения.
+- `texts.translit` = `songname` (заголовок-шапка, в теле скрыт для лекций),
+  `textnums.preview` = `songname — заголовок раздела`; `sanskrit/transl1/comment` пусты.
+- Обложка (`--cover`) кладётся в `images` + `covers` (`COVER_MKB`).
+- Тип книги — `MKB`, название — `Лекции по Мадхурья-Кадамбини`, автор — `Шьямакунда прабху`.
+
+Команды: `scan-mk ПАПКА`, `mk ПАПКА OUT.db [--cover IMG] [--force]`.
+В приложении тип `MKB` добавлен в `VerseShare` (`RU["MKB"]="МК"`, `isLectureBook`,
+`isLectureLike`, трёхуровневая ссылка `МК N.M.1`), `LibraryDbImporter` (`bodyCap`,
+`isLectureBookId`), `ReaderSettings.defaultSection`, `SettingsScreen.peekLang`
+(всегда `rus`).

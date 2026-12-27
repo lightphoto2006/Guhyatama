@@ -273,7 +273,7 @@ class SettingsViewModel @Inject constructor(
                 error("Это не SQLite-база (байты: $hex, размер $copied). Нужен именно .db.")
             }
             val rawName = (name ?: u.toString()).lowercase()
-            // Лекции Шьямакунды (SCC/SSB/SBG/SBRS) — всегда русские, как бы файл ни звался
+            // Лекции Шьямакунды (SCC/SSB/SBG/SBRS/BBH/MKB) — всегда русские, как бы файл ни звался
             val peekLang = try {
                 android.database.sqlite.SQLiteDatabase.openDatabase(
                     tmp.absolutePath, null,
@@ -283,7 +283,7 @@ class SettingsViewModel @Inject constructor(
                     sq.rawQuery("SELECT DISTINCT type FROM books", null).use { c ->
                         while (c.moveToNext()) types += (c.getString(0) ?: "").uppercase()
                     }
-                    if (types.isNotEmpty() && types.all { it == "SCC" || it == "SSB" || it == "SBG" || it == "SBRS" || it == "BBH" }) "rus"
+                    if (types.isNotEmpty() && types.all { it == "SCC" || it == "SSB" || it == "SBG" || it == "SBRS" || it == "BBH" || it == "MKB" }) "rus"
                     else null
                 }
             } catch (_: Exception) { null }
